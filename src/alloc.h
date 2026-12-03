@@ -24,6 +24,10 @@ int alloc_find(const char* name, alloc_record_t* out);
 // Anota en este proceso una asignación creada por otro (dsm_attach), si no la tenía. 0 o -1.
 int alloc_attach(const alloc_record_t* rec);
 
+// Quita de este proceso una asignación adjuntada sin liberarla (dsm_detach). 0, o -1 si
+// este proceso no adjuntó una asignación que empiece en first_page.
+int alloc_detach(uint32_t first_page);
+
 // Al salir: libera las asignaciones sin nombre que creó este proceso.
 void alloc_release_own(void);
 

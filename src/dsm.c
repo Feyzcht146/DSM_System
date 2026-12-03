@@ -27,14 +27,14 @@ static __thread int last_error;
 // Elige el nodo para DSM_NODE_AUTO: el de la variable DSM_NODE, o la primera línea node cuya
 // IP es de este equipo y cuyos puertos están libres. -1 si no hay ninguno.
 static int choose_node(void) {
-    const char *env = getenv("DSM_NODE");
+    const char* env = getenv("DSM_NODE");
     if (env && *env) {
-        char *end;
+        char* end;
         unsigned long id = strtoul(env, &end, 10);
         return *end == '\0' && id < config.node_count ? (int)id : -1;
     }
     for (int id = 0; id < config.node_count; id++) {
-        const node_config_t *n = &config.nodes[id];
+        const node_config_t* n = &config.nodes[id];
         if (net_can_listen(n->host, n->data_port) && net_can_listen(n->host, n->hb_port)) return id;
     }
     return -1;
@@ -64,7 +64,11 @@ static int start_node(uint16_t id) {
 }
 
 // Carga la configuración, elige el nodo y lo arranca. DSM_OK o un código de error.
-int dsm_init(const char *config_path, int node_id) {
+int dsm_init(const char* config_path, int node_id) {
+    // Sin ruta: la de la variable DSM_CONF o, si no existe, dsm.conf del directorio actual
+    if (!config_path) config_path = getenv("DSM_CONF");
+    if (!config_path || !*config_path) config_path = "dsm.conf";
+
     pthread_rwlock_wrlock(&state_lock);
     int rc = DSM_OK;
     if (running) rc = DSM_ERR_STATE;
@@ -139,15 +143,15 @@ int dsm_thread_unregister(void) {
     return rc;
 }
 
-/* ----- asignación de memoria ----- */
+// ----- asignación de memoria -----
 
 // Un nombre válido no está vacío y cabe en DSM_NAME_MAX caracteres
-static int valid_name(const char *name) {
+static int valid_name(const char* name) {
     return name && name[0] != '\0' && strlen(name) <= DSM_NAME_MAX;
 }
 
 // Crea la asignación y devuelve su dirección; con el state_lock ya tomado
-static void *create(size_t size, const char *tag, uint16_t flags) {
+static void* create(size_t size, const char* tag, uint16_t flags) {
     alloc_record_t r;
     if (alloc_create(size, tag, flags, &r)) {
         last_error = DSM_ERR_NOMEM;
@@ -158,8 +162,8 @@ static void *create(size_t size, const char *tag, uint16_t flags) {
 
 // Asigna size bytes de memoria compartida; tag es solo una etiqueta para las consultas.
 // El puntero vale lo mismo en todos los nodos (todos mapean el espacio en base_address).
-void *dsm_alloc(size_t size, const char *tag) {
-    void *ptr = NULL;
+void* dsm_alloc(size_t size, const char* tag) {
+    void* ptr = NULL;
     pthread_rwlock_rdlock(&state_lock);
     if (!running) last_error = DSM_ERR_STATE;
     else if (size == 0 || (tag && strlen(tag) > DSM_NAME_MAX)) last_error = DSM_ERR_ARG;
@@ -170,8 +174,8 @@ void *dsm_alloc(size_t size, const char *tag) {
 
 // Asigna con un nombre único en el clúster, para que otro proceso la encuentre con dsm_attach.
 // Sobrevive al proceso que la creó hasta que alguien llame a dsm_free.
-void *dsm_alloc_named(const char *name, size_t size) {
-    void *ptr = NULL;
+void* dsm_alloc_named(const char* name, size_t size) {
+    void* ptr = NULL;
     alloc_record_t r;
     pthread_rwlock_rdlock(&state_lock);
     if (!running) last_error = DSM_ERR_STATE;
@@ -183,8 +187,8 @@ void *dsm_alloc_named(const char *name, size_t size) {
 }
 
 // Busca una asignación con nombre creada por otro proceso y devuelve su dirección y tamaño
-void *dsm_attach(const char *name, size_t *size) {
-    void *ptr = NULL;
+void* dsm_attach(const char* name, size_t* size) {
+    void* ptr = NULL;
     alloc_record_t r;
     pthread_rwlock_rdlock(&state_lock);
     if (!running) last_error = DSM_ERR_STATE;
@@ -199,31 +203,48 @@ void *dsm_attach(const char *name, size_t *size) {
     return ptr;
 }
 
-// Libera la asignación que empieza en ptr. ptr debe ser el inicio de una página del espacio DSM.
-int dsm_free(void *ptr) {
+// Página global donde empieza ptr. -1 si ptr no es el inicio de una página del espacio DSM.
+static int64_t page_of_ptr(const void* ptr) {
+    uintptr_t addr = (uintptr_t)ptr, base = (uintptr_t)config.base_address;
+    if (addr < base || (addr - base) % config.page_size) return -1;
+    if ((addr - base) / config.page_size >= pager_page_count()) return -1;
+    return (int64_t)((addr - base) / config.page_size);
+}
+
+// Libera la asignación que empieza en ptr, para todos los procesos.
+int dsm_free(void* ptr) {
     pthread_rwlock_rdlock(&state_lock);
     int rc = DSM_OK;
-    uintptr_t addr = (uintptr_t)ptr, base = (uintptr_t)config.base_address;
+    int64_t page = running ? page_of_ptr(ptr) : -1;
     if (!running) rc = DSM_ERR_STATE;
-    else if (addr < base || (addr - base) % config.page_size) rc = DSM_ERR_ARG;
-    else if ((addr - base) / config.page_size >= pager_page_count()) rc = DSM_ERR_ARG;
-    else if (alloc_destroy((uint32_t)((addr - base) / config.page_size))) rc = DSM_ERR_ARG;
+    else if (page < 0 || alloc_destroy((uint32_t)page)) rc = DSM_ERR_ARG;
     pthread_rwlock_unlock(&state_lock);
     return rc;
 }
 
-/* ----- consultas ----- */
+// Suelta una asignación adjuntada sin liberarla: solo este proceso deja de tenerla anotada.
+int dsm_detach(void* ptr) {
+    pthread_rwlock_rdlock(&state_lock);
+    int rc = DSM_OK;
+    int64_t page = running ? page_of_ptr(ptr) : -1;
+    if (!running) rc = DSM_ERR_STATE;
+    else if (page < 0 || alloc_detach((uint32_t)page)) rc = DSM_ERR_ARG;
+    pthread_rwlock_unlock(&state_lock);
+    return rc;
+}
+
+// ----- consultas -----
 
 // Las consultas copian hasta max entradas en out y devuelven cuántas hay en total. Si el
 // total es mayor que max, quien llama puede repetir con un arreglo más grande.
 
 // Tabla de nodos: estado, dirección, puertos, memoria y páginas libres de cada uno
-int dsm_get_nodes(dsm_node_info_t *out, int max) {
+int dsm_get_nodes(dsm_node_info_t* out, int max) {
     pthread_rwlock_rdlock(&state_lock);
     int n = running ? config.node_count : DSM_ERR_STATE;
     for (int id = 0; id < n && id < max; id++) {
         node_info_t info;
-        const node_config_t *nc = &config.nodes[id];
+        const node_config_t* nc = &config.nodes[id];
         node_info((uint16_t)id, &info);
         memset(&out[id], 0, sizeof out[id]);
         out[id].node = id;
@@ -246,7 +267,7 @@ static int reachable(int node) {
 }
 
 // Páginas en uso según un nodo, o de todo el clúster con DSM_ALL_NODES
-int dsm_get_page_table(int node, dsm_page_info_t *out, int max) {
+int dsm_get_page_table(int node, dsm_page_info_t* out, int max) {
     pthread_rwlock_rdlock(&state_lock);
     int n = 0;
     if (!running) n = DSM_ERR_STATE;
@@ -257,7 +278,7 @@ int dsm_get_page_table(int node, dsm_page_info_t *out, int max) {
         // De cada nodo se toman solo las entradas de las páginas de las que es home: el home
         // tiene el directorio completo, y así cada página aparece una sola vez
         uint32_t total = pager_page_count();
-        dsm_page_info_t *part = malloc(total * sizeof *part);
+        dsm_page_info_t* part = malloc(total * sizeof *part);
         for (int id = 0; part && id < config.node_count; id++) {
             int got = reachable(id) ? stats_pages((uint16_t)id, part, (int)total) : 0;
             for (int i = 0; i < got; i++) {
@@ -273,13 +294,14 @@ int dsm_get_page_table(int node, dsm_page_info_t *out, int max) {
 }
 
 // Comparación para qsort: ordena por primera página
-static int by_first_page(const void *a, const void *b) {
-    const alloc_record_t *x = a, *y = b;
+static int by_first_page(const void* a, const void* b) {
+    const alloc_record_t* x = a;
+    const alloc_record_t* y = b;
     return x->first_page < y->first_page ? -1 : x->first_page > y->first_page;
 }
 
 // Asignaciones con páginas en un nodo, o de todo el clúster con DSM_ALL_NODES, en orden de página
-int dsm_get_allocs(int node, dsm_alloc_info_t *out, int max) {
+int dsm_get_allocs(int node, dsm_alloc_info_t* out, int max) {
     pthread_rwlock_rdlock(&state_lock);
     int n = 0;
     if (!running) n = DSM_ERR_STATE;
@@ -287,7 +309,7 @@ int dsm_get_allocs(int node, dsm_alloc_info_t *out, int max) {
     else {
         // Cada asignación tiene al menos una página: no puede haber más que páginas
         uint32_t cap = pager_page_count(), used = 0;
-        alloc_record_t *recs = malloc(cap * sizeof *recs);
+        alloc_record_t* recs = malloc(cap * sizeof *recs);
         for (int id = 0; recs && id < config.node_count; id++) {
             if (node != DSM_ALL_NODES ? id != node : !reachable(id)) continue;
             int got = stats_allocs((uint16_t)id, recs + used, (int)(cap - used));
@@ -318,7 +340,7 @@ int dsm_get_allocs(int node, dsm_alloc_info_t *out, int max) {
 }
 
 // Métricas de un nodo en línea
-int dsm_get_stats(int node, dsm_stats_t *out) {
+int dsm_get_stats(int node, dsm_stats_t* out) {
     pthread_rwlock_rdlock(&state_lock);
     int rc = DSM_OK;
     if (!running) rc = DSM_ERR_STATE;
@@ -329,7 +351,7 @@ int dsm_get_stats(int node, dsm_stats_t *out) {
 
 // Procesos del clúster: los nodos en línea con sus métricas actuales, y los que salieron de
 // forma ordenada con sus métricas finales
-int dsm_get_procs(dsm_stats_t *out, int max) {
+int dsm_get_procs(dsm_stats_t* out, int max) {
     pthread_rwlock_rdlock(&state_lock);
     int n = running ? 0 : DSM_ERR_STATE;
     for (int id = 0; running && id < config.node_count; id++) {
@@ -348,7 +370,7 @@ int dsm_last_error(void) {
 }
 
 // Texto en español de un código de error
-const char *dsm_strerror(int code) {
+const char* dsm_strerror(int code) {
     switch (code) {
         case DSM_OK:           return "sin error";
         case DSM_ERR_STATE:    return "el DSM no está iniciado, o ya lo estaba";

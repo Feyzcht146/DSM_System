@@ -33,10 +33,10 @@ void stats_fault(uint64_t ns) {
     while (ns > max && !atomic_compare_exchange_weak(&dsm_counters.fault_ns_max, &max, ns)) { }
 }
 
-/* ----- este nodo ----- */
+// ----- este nodo -----
 
 // Métricas actuales de este nodo y su proceso
-static void local_stats(dsm_stats_t *s) {
+static void local_stats(dsm_stats_t* s) {
     uint32_t first, count;
     memset(s, 0, sizeof *s);
     pager_node_pages(self, &first, &count);
@@ -65,7 +65,7 @@ static void local_stats(dsm_stats_t *s) {
 
 // Datos de una página en este nodo. Devuelve 0 si no está en uso aquí: sin copia local y,
 // si es de este home, sin asignar y sin copias en otros nodos.
-static int local_page(uint32_t page, dsm_page_info_t *p) {
+static int local_page(uint32_t page, dsm_page_info_t* p) {
     local_page_t lp;
     dir_entry_t de;
     memset(p, 0, sizeof *p);
@@ -90,11 +90,11 @@ static int local_page(uint32_t page, dsm_page_info_t *p) {
     return 1;
 }
 
-/* ----- formato en la red ----- */
+// ----- formato en la red -----
 
 // stats_wire (160 bytes): 12 contadores u64, 4 u32 de páginas e hilos, pid, estado,
 // uptime u64 y el nombre del programa (32)
-static void put_stats(uint8_t *b, const dsm_stats_t *s) {
+static void put_stats(uint8_t* b, const dsm_stats_t* s) {
     const uint64_t counters[12] = {
         s->read_faults, s->write_faults, s->pages_sent, s->pages_received, s->inval_sent,
         s->inval_received, s->msgs_sent, s->msgs_received, s->bytes_sent, s->bytes_received,
@@ -111,7 +111,7 @@ static void put_stats(uint8_t *b, const dsm_stats_t *s) {
 }
 
 // Inverso de put_stats
-static void get_stats(const uint8_t *b, uint16_t node, dsm_stats_t *s) {
+static void get_stats(const uint8_t* b, uint16_t node, dsm_stats_t* s) {
     memset(s, 0, sizeof *s);
     s->node = node;
     s->read_faults    = net_get64(b);
@@ -138,7 +138,7 @@ static void get_stats(const uint8_t *b, uint16_t node, dsm_stats_t *s) {
 }
 
 // page_entry_wire (32 bytes)
-static void put_page(uint8_t *b, const dsm_page_info_t *p) {
+static void put_page(uint8_t* b, const dsm_page_info_t* p) {
     net_put32(b, p->page);
     net_put16(b + 4, (uint16_t)p->home);
     net_put16(b + 6, (uint16_t)p->owner);
@@ -151,8 +151,8 @@ static void put_page(uint8_t *b, const dsm_page_info_t *p) {
     net_put32(b + 28, (uint32_t)p->alloc_pid);
 }
 
-// Inverso de put_page; node es quien respondió
-static void get_page(const uint8_t *b, uint16_t node, dsm_page_info_t *p) {
+// node es quien responde
+static void get_page(const uint8_t* b, uint16_t node, dsm_page_info_t* p) {
     p->page        = net_get32(b);
     p->node        = node;
     p->home        = net_get16(b + 4);
@@ -166,11 +166,11 @@ static void get_page(const uint8_t *b, uint16_t node, dsm_page_info_t *p) {
     p->alloc_pid   = (int)net_get32(b + 28);
 }
 
-/* ----- respuestas a otros nodos ----- */
+// ----- respuestas a otros nodos -----
 
 // Responde las consultas de otro nodo: STATS_REQUEST, PAGETABLE_REQUEST y ALLOCS_REQUEST
-void stats_handle(const work_item_t *item) {
-    const msg_header_t *h = &item->header;
+void stats_handle(const work_item_t* item) {
+    const msg_header_t* h = &item->header;
     msg_header_t reply = { .type = h->type, .flags = FLAG_IS_REPLY, .req_id = h->req_id };
 
     if (h->type == MSG_STATS_REQUEST) {
@@ -185,7 +185,7 @@ void stats_handle(const work_item_t *item) {
 
     // Respuestas por partes: cada respuesta lleva las entradas que quepan en max_payload y en
     // aux dice desde dónde seguir (0 = fin). Quien pregunta repite la consulta desde ahí.
-    uint8_t *buf = malloc(cfg.max_payload);
+    uint8_t* buf = malloc(cfg.max_payload);
     if (!buf) {
         reply.status = ERR_BUSY;
         node_send(item->from_node, &reply, NULL);
@@ -203,7 +203,7 @@ void stats_handle(const work_item_t *item) {
         reply.aux = page < total ? page : 0;
     } else {
         uint32_t per_msg = cfg.max_payload / DSM_ALLOC_DESC_LEN, start = h->aux;
-        alloc_record_t *recs = malloc((start + per_msg) * sizeof *recs);
+        alloc_record_t* recs = malloc((start + per_msg) * sizeof *recs);
         uint32_t n = recs ? alloc_list_home(recs, start + per_msg) : 0, sent = 0;
         for (uint32_t i = start; i < n && sent < per_msg; i++, sent++)
             alloc_put_desc(buf + sent * DSM_ALLOC_DESC_LEN, &recs[i]);
@@ -215,10 +215,10 @@ void stats_handle(const work_item_t *item) {
     free(buf);
 }
 
-/* ----- consultas ----- */
+// ----- consultas -----
 
 // Métricas de un nodo: locales o pedidas por la red
-int stats_of(uint16_t node, dsm_stats_t *out) {
+int stats_of(uint16_t node, dsm_stats_t* out) {
     if (node == self) {
         local_stats(out);
         return 0;
@@ -231,7 +231,7 @@ int stats_of(uint16_t node, dsm_stats_t *out) {
 }
 
 // Páginas en uso según el nodo: copia hasta max y devuelve cuántas hay (-1 si falló la red)
-int stats_pages(uint16_t node, dsm_page_info_t *out, int max) {
+int stats_pages(uint16_t node, dsm_page_info_t* out, int max) {
     int n = 0;
     if (node == self) {
         for (uint32_t page = 0; page < pager_page_count(); page++) {
@@ -242,7 +242,7 @@ int stats_pages(uint16_t node, dsm_page_info_t *out, int max) {
         }
         return n;
     }
-    uint8_t *buf = malloc(cfg.max_payload);
+    uint8_t* buf = malloc(cfg.max_payload);
     if (!buf) return -1;
     uint32_t next = 0;
     do {
@@ -260,9 +260,9 @@ int stats_pages(uint16_t node, dsm_page_info_t *out, int max) {
 }
 
 // Asignaciones que tienen páginas en el home node: copia hasta max y devuelve cuántas hay
-int stats_allocs(uint16_t node, alloc_record_t *out, int max) {
+int stats_allocs(uint16_t node, alloc_record_t* out, int max) {
     if (node == self) return (int)alloc_list_home(out, max > 0 ? (uint32_t)max : 0);
-    uint8_t *buf = malloc(cfg.max_payload);
+    uint8_t* buf = malloc(cfg.max_payload);
     if (!buf) return -1;
     int n = 0;
     uint32_t next = 0;
@@ -293,7 +293,7 @@ void stats_remember(uint16_t node) {
 }
 
 // Métricas finales guardadas del último proceso que salió del nodo. -1 si no hay.
-int stats_finished(uint16_t node, dsm_stats_t *out) {
+int stats_finished(uint16_t node, dsm_stats_t* out) {
     pthread_mutex_lock(&finished_lock);
     int has = node < DSM_MAX_NODES && has_finished[node];
     if (has) *out = finished[node];
@@ -301,7 +301,7 @@ int stats_finished(uint16_t node, dsm_stats_t *out) {
     return has ? 0 : -1;
 }
 
-void stats_init(const dsm_config_t *c, uint16_t self_id) {
+void stats_init(const dsm_config_t* c, uint16_t self_id) {
     cfg = *c;
     self = self_id;
     memset(&dsm_counters, 0, sizeof dsm_counters);

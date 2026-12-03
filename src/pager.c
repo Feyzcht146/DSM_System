@@ -23,10 +23,9 @@
 // Así los avisos de varios hilos que fallan a la vez nunca se mezclan en fault_pipe.
 _Static_assert(sizeof(fault_record_t) <= PIPE_BUF, "fault_record_t debe caber en PIPE_BUF");
 
-// Estado del paginador. Solo pager_init y pager_shutdown lo escriben, y lo hacen cuando ningún
+// Estado del paginador, solo pager_init y pager_shutdown lo escriben, y lo hacen cuando ningún
 // otro hilo usa el DSM. El resto del tiempo es de solo lectura, por eso el manejador de señales
-// lo lee sin locks. Excepciones: pages[] (protegida por el lock de cada página) y el tid de cada
-// slot (atómico).
+// lo lee sin locks. Excepciones: pages[] (protegida por el lock de cada página) y tid de cada slot
 static int       ready;
 static uint16_t  self_node, node_count;
 static uint32_t  page_size, page_shift, n_pages;
@@ -53,10 +52,10 @@ static int handler_installed;
 static __thread int my_slot = -1;   // slot del hilo actual; -1 = todavía sin slot
 static __thread int32_t my_tid;     // id de este hilo en el kernel; 0 = sin consultar
 
-/* ----- manejador de SIGSEGV: solo funciones async-signal-safe ----- */
+// ----- manejador de SIGSEGV: solo funciones async-signal-safe -----
 
 // Escribe el mensaje y aborta. Usa write porque printf no es seguro en un manejador.
-static void die(const char *msg) {
+static void die(const char* msg) {
     size_t len = 0;
     while (msg[len]) len++;
     ssize_t n = write(STDERR_FILENO, msg, len);
@@ -64,12 +63,11 @@ static void die(const char *msg) {
     abort();
 }
 
-// Devuelve si el acceso que falló fue lectura o escritura. En x86_64 el procesador lo indica
-// en el bit 1 del código de error (1 = escritura); en otra arquitectura devuelve ACCESS_UNKNOWN
-// y handle_fault lo deduce del estado de la página.
-static uint8_t fault_access(const void *context) {
+// Devuelve si el acceso que falló fue lectura o escritura. En x86_64 el procesador lo indica en el bit 1 del error (1 = escritura);
+// en otra arquitectura devuelve ACCESS_UNKNOWN y handle_fault lo deduce del estado de la página.
+static uint8_t fault_access(const void* context) {
 #if defined(__x86_64__)
-    const ucontext_t *uc = context;
+    const ucontext_t* uc = context;
     return (uc->uc_mcontext.gregs[REG_ERR] & 2) ? ACCESS_WRITE : ACCESS_READ;
 #else
     (void)context;
@@ -77,9 +75,8 @@ static uint8_t fault_access(const void *context) {
 #endif
 }
 
-// Asigna un slot al hilo actual y lo deja en my_slot. Un slot pertenece al hilo cuyo tid
-// guarda (0 = libre). Se llama desde el manejador de SIGSEGV, por eso solo usa atómicos y
-// syscall. Devuelve 0, o -1 si todos los slots son de hilos que siguen vivos.
+// Asigna un slot al hilo actual y lo deja en my_slot. Un slot pertenece al hilo cuyo tid guarda (0 = libre).
+// Se llama desde el manejador de SIGSEGV, por eso solo usa atómicos y syscall. Devuelve 0, o -1 si todos los slots son de hilos que siguen vivos.
 static int claim_slot(void) {
     if (!my_tid) my_tid = (int32_t)syscall(SYS_gettid);
 
@@ -114,9 +111,8 @@ static int has_slot(void) {
     return my_slot >= 0 && atomic_load(&slots[my_slot].tid) == my_tid;
 }
 
-// Manejador de SIGSEGV. Avisa el fallo al servicio de fallos y bloquea al hilo hasta que la
-// página tenga el permiso necesario.
-static void sigsegv_handler(int sig, siginfo_t *info, void *context) {
+// Manejador de SIGSEGV. Avisa el fallo al servicio de fallos y bloquea al hilo hasta que la página tenga el permiso necesario.
+static void sigsegv_handler(int sig, siginfo_t* info, void* context) {
     (void)sig;
     int saved_errno = errno;        // el manejador no debe alterar el errno del código interrumpido
     uintptr_t addr = (uintptr_t)info->si_addr;   // dirección que se intentó tocar
@@ -150,7 +146,7 @@ static void sigsegv_handler(int sig, siginfo_t *info, void *context) {
     errno = saved_errno;            // al retornar se reintenta la instrucción que falló
 }
 
-/* ----- servicio de fallos: hilos normales ----- */
+// ----- servicio de fallos: hilos normales -----
 
 // Devuelve el nodo home de la página (el que la aporta al espacio global)
 static uint16_t page_home(uint32_t page) {
@@ -179,7 +175,7 @@ static int set_page_state(uint32_t page, uint8_t state) {
 
 // Pide la página a su home con el acceso indicado. Al volver, el contenido vigente ya está en
 // el memfd (el listener lo copió por sys_view). Devuelve 0 si se logró, -1 si no.
-static int obtain_page(const fault_record_t *rec, uint8_t access, uint32_t *req_id) {
+static int obtain_page(const fault_record_t* rec, uint8_t access, uint32_t* req_id) {
     int rc = coherence_acquire(rec->page, access, req_id);
     if (rc == ST_OK) return 0;
     if (rc < 0) {   // sin red: las páginas de este nodo ya están en su memfd
@@ -202,8 +198,8 @@ static void wake(uint16_t slot, char ok) {
 
 // Resuelve un fallo: consigue la página con el permiso pedido y despierta a los hilos que
 // esperaban por ella. Varios hilos que fallan en la misma página generan una sola solicitud.
-static void handle_fault(const fault_record_t *rec) {
-    local_page_t *pg = &pages[rec->page];
+static void handle_fault(const fault_record_t* rec) {
+    local_page_t* pg = &pages[rec->page];
     uint64_t bit = 1ULL << rec->slot;   // bit de este hilo en waiters_mask
 
     pthread_mutex_lock(&pg->lock);
@@ -263,7 +259,7 @@ static void handle_fault(const fault_record_t *rec) {
 
 // Hilo del servicio de fallos: lee avisos de fault_pipe y los resuelve uno por uno.
 // Hay fault_threads hilos, así fallos de páginas distintas se resuelven en paralelo.
-static void *fault_service(void *arg) {
+static void* fault_service(void* arg) {
     (void)arg;
     fault_record_t rec;
     for (;;) {
@@ -275,7 +271,7 @@ static void *fault_service(void *arg) {
     return NULL;
 }
 
-/* ----- registro de hilos ----- */
+// ----- registro de hilos -----
 
 // Registro opcional: reserva el slot antes del primer fallo (el manejador lo hace solo)
 int pager_thread_register(void) {
@@ -295,7 +291,7 @@ int pager_thread_unregister(void) {
     return 0;
 }
 
-/* ----- consultas ----- */
+// ----- consultas -----
 
 // Cantidad de slots ocupados (puede incluir hilos muertos que no se desregistraron)
 uint32_t pager_thread_count(void) {
@@ -310,19 +306,19 @@ uint32_t pager_page_count(void) {
 }
 
 // Dirección de la página en la vista de la aplicación (con permisos MSI)
-void *pager_app_addr(uint32_t page) {
+void* pager_app_addr(uint32_t page) {
     if (!ready || page >= n_pages) return NULL;
     return app_view + ((size_t)page << page_shift);
 }
 
 // Dirección de la página en la vista de sistema (siempre rw); solo para hilos internos
-void *pager_sys_addr(uint32_t page) {
+void* pager_sys_addr(uint32_t page) {
     if (!ready || page >= n_pages) return NULL;
     return sys_view + ((size_t)page << page_shift);
 }
 
 // Primera página y cantidad de páginas que aporta el nodo al espacio global
-int pager_node_pages(uint16_t node, uint32_t *first, uint32_t *count) {
+int pager_node_pages(uint16_t node, uint32_t* first, uint32_t* count) {
     if (!ready || node >= node_count) return -1;
     *first = first_page[node];
     *count = node_pages[node];
@@ -335,9 +331,9 @@ uint16_t pager_page_home(uint32_t page) {
 }
 
 // Copia el estado local de la página bajo su lock (sin copiar el mutex)
-int pager_page_info(uint32_t page, local_page_t *out) {
+int pager_page_info(uint32_t page, local_page_t* out) {
     if (!ready || page >= n_pages) return -1;
-    local_page_t *pg = &pages[page];
+    local_page_t* pg = &pages[page];
     pthread_mutex_lock(&pg->lock);
     out->waiters_mask   = pg->waiters_mask;
     out->state          = pg->state;
@@ -351,13 +347,13 @@ int pager_page_info(uint32_t page, local_page_t *out) {
     return 0;
 }
 
-/* ----- acciones que ordena el home de una página ----- */
+// ----- acciones que ordena el home de una página -----
 
 // Baja la página a un estado menor (M -> S, M/S -> I) cuando el home lo ordena.
 // Nunca sube el estado. Devuelve el estado que tenía antes.
 int pager_downgrade(uint32_t page, uint8_t state) {
     if (!ready || page >= n_pages) return -1;
-    local_page_t *pg = &pages[page];
+    local_page_t* pg = &pages[page];
     pthread_mutex_lock(&pg->lock);
     int old = pg->state;
     if (old > state) {
@@ -383,7 +379,7 @@ void pager_drop_range(uint32_t first, uint32_t count) {
         perror("pager: fallocate");
 }
 
-/* ----- inicio y liberación ----- */
+// ----- inicio y liberación -----
 
 // Libera lo que exista y deja todo como antes de pager_init. Sirve para pager_shutdown y
 // para un pager_init que falla a medias: cada paso revisa si su recurso llegó a crearse.
@@ -427,8 +423,7 @@ void pager_shutdown(void) {
 }
 
 // Arma el espacio global: las páginas de cada nodo, una tras otra en orden de node_id.
-// Ej.: nodo 0 con 256 páginas y nodo 1 con 128 -> nodo 0 = páginas 0..255, nodo 1 = 256..383.
-static int build_layout(const dsm_config_t *c) {
+static int build_layout(const dsm_config_t* c) {
     uint64_t count = 0;
     for (uint16_t n = 0; n < c->node_count; n++) {
         uint64_t in_node = c->nodes[n].memory_bytes >> page_shift;
@@ -457,7 +452,7 @@ static int map_views(void) {
     // app_view va en base_address, la misma en todos los nodos: así un puntero al DSM vale lo
     // mismo en cualquier nodo. MAP_FIXED_NOREPLACE falla si la zona está ocupada, en vez de
     // pisar otro mapeo.
-    void *app = mmap((void *)base, total_bytes, PROT_NONE,
+    void* app = mmap((void*)base, total_bytes, PROT_NONE,
                      MAP_SHARED | MAP_FIXED_NOREPLACE, memfd, 0);
     if (app == MAP_FAILED) {
         fprintf(stderr, "pager: no se pudo reservar base_address=0x%lx: %s\n",
@@ -465,12 +460,12 @@ static int map_views(void) {
         return -1;
     }
     app_view = app;
-    if ((uintptr_t)app != base) {   // kernel anterior a 4.17: ignora NOREPLACE
+    if ((uintptr_t)app != base) {   // kernel anterior a 4.17 ignora NOREPLACE
         fprintf(stderr, "pager: el kernel no mapeó en base_address=0x%lx\n",
                 (unsigned long)base);
         return -1;
     }
-    void *sys = mmap(NULL, total_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, memfd, 0);
+    void* sys = mmap(NULL, total_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, memfd, 0);
     if (sys == MAP_FAILED) {
         perror("pager: mmap de la vista de sistema");
         return -1;
@@ -521,7 +516,7 @@ static int start_fault_handling(uint8_t n_threads, uint16_t max_threads) {
 
 // Inicia el paginador del nodo self: valida la configuración, reserva el espacio global,
 // crea la tabla de páginas y empieza a atender fallos. Si algo falla, no deja nada abierto.
-int pager_init(const dsm_config_t *c, uint16_t self) {
+int pager_init(const dsm_config_t* c, uint16_t self) {
     if (ready) {
         fprintf(stderr, "pager: ya está inicializado\n");
         return -1;

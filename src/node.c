@@ -26,7 +26,7 @@ static atomic_int stopping;
 static struct timespec started;     // para el uptime que viaja en el heartbeat
 
 // Milisegundos transcurridos desde t (reloj monotónico)
-static uint64_t ms_since(const struct timespec *t) {
+static uint64_t ms_since(const struct timespec* t) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     int64_t ms = (int64_t)(now.tv_sec - t->tv_sec) * 1000 + (now.tv_nsec - t->tv_nsec) / 1000000;
@@ -39,7 +39,7 @@ static int connect_timeout(void) {
 }
 
 // Completa los campos fijos del encabezado: protocolo, versión, origen y destino
-static void stamp(msg_header_t *h, uint16_t dst) {
+static void stamp(msg_header_t* h, uint16_t dst) {
     h->dsm_id = DSM_PROTOCOL_ID;
     h->version = DSM_PROTOCOL_VERSION;
     h->src = self;
@@ -47,8 +47,8 @@ static void stamp(msg_header_t *h, uint16_t dst) {
 }
 
 // Descripción de este nodo que viaja en JOIN y JOIN_ACK (node_desc, 96 bytes)
-static void fill_node_desc(uint8_t *b) {
-    const node_config_t *me = &cfg.nodes[self];
+static void fill_node_desc(uint8_t* b) {
+    const node_config_t* me = &cfg.nodes[self];
     memset(b, 0, DSM_NODE_DESC_LEN);
     net_put16(b, self);
     net_put16(b + 2, me->data_port);
@@ -61,7 +61,7 @@ static void fill_node_desc(uint8_t *b) {
 }
 
 // Cierra los sockets de salida hacia el nodo
-static void close_out_sockets(node_info_t *n) {
+static void close_out_sockets(node_info_t* n) {
     pthread_mutex_lock(&n->send_lock);
     if (n->data_out_fd >= 0) close(n->data_out_fd);
     if (n->hb_out_fd >= 0) close(n->hb_out_fd);
@@ -69,7 +69,7 @@ static void close_out_sockets(node_info_t *n) {
     pthread_mutex_unlock(&n->send_lock);
 }
 
-/* ----- consultas ----- */
+// ----- consultas -----
 
 uint64_t node_uptime_ms(void) {
     return ms_since(&started);
@@ -88,9 +88,9 @@ int node_is_online(uint16_t id) {
 }
 
 // Copia la entrada del nodo bajo el lock de la tabla
-int node_info(uint16_t id, node_info_t *out) {
+int node_info(uint16_t id, node_info_t* out) {
     if (id >= cfg.node_count) return -1;
-    const node_info_t *n = &nodes[id];
+    const node_info_t* n = &nodes[id];
     pthread_rwlock_rdlock(&table_lock);
     out->last_seen   = n->last_seen;
     out->first_page  = n->first_page;
@@ -105,7 +105,7 @@ int node_info(uint16_t id, node_info_t *out) {
 }
 
 // Memoria total que aportan los nodos en línea; en *online deja cuántos son
-uint64_t node_online_memory(uint16_t *online) {
+uint64_t node_online_memory(uint16_t* online) {
     uint64_t bytes = 0;
     uint16_t count = 0;
     pthread_rwlock_rdlock(&table_lock);
@@ -119,14 +119,14 @@ uint64_t node_online_memory(uint16_t *online) {
     return bytes;
 }
 
-static void log_membership(int level, uint16_t id, const char *what, const char *reason) {
+static void log_membership(int level, uint16_t id, const char* what, const char* reason) {
     uint16_t online;
     uint64_t bytes = node_online_memory(&online);
     dsm_log(level, "nodo %u %s%s%s; memoria disponible: %lu bytes en %u nodos",
             id, what, reason ? ": " : "", reason ? reason : "", (unsigned long)bytes, online);
 }
 
-/* ----- recepción ----- */
+// ----- recepción -----
 
 // Llegó un mensaje del nodo: está vivo, reinicia su conteo de latidos perdidos
 void node_seen(uint16_t id) {
@@ -143,11 +143,11 @@ void node_heartbeat(uint16_t id, uint32_t free_pages) {
     pthread_rwlock_unlock(&table_lock);
 }
 
-/* ----- envío ----- */
+// ----- envío -----
 
 // Envía un mensaje a dst sin esperar respuesta (para esperar, net_request). Si dst es este
 // mismo nodo, lo entrega directo a la cola, sin socket. Si el envío falla, da al nodo por caído.
-int node_send(uint16_t dst, const msg_header_t *h, const void *payload) {
+int node_send(uint16_t dst, const msg_header_t* h, const void* payload) {
     msg_header_t out = *h;
     stamp(&out, dst);
     if (dst == self) {
@@ -160,7 +160,7 @@ int node_send(uint16_t dst, const msg_header_t *h, const void *payload) {
     int joining = h->type == MSG_JOIN || h->type == MSG_JOIN_ACK;
     if (!joining && !node_is_online(dst)) return -1;
 
-    node_info_t *n = &nodes[dst];
+    node_info_t* n = &nodes[dst];
     // Un mensaje a la vez por socket: si dos hilos escribieran juntos, los bytes de sus
     // mensajes se intercalarían y el receptor no podría separarlos
     pthread_mutex_lock(&n->send_lock);
@@ -173,13 +173,13 @@ int node_send(uint16_t dst, const msg_header_t *h, const void *payload) {
     return rc;
 }
 
-/* ----- cambios de estado ----- */
+// ----- cambios de estado -----
 
 // Abre los sockets de salida que falten y marca el nodo en línea. Devuelve 0, o -1 si no
 // logró conectar.
 static int set_online(uint16_t id) {
-    node_info_t *n = &nodes[id];
-    const node_config_t *nc = &cfg.nodes[id];
+    node_info_t* n = &nodes[id];
+    const node_config_t* nc = &cfg.nodes[id];
 
     pthread_mutex_lock(&n->send_lock);
     if (n->data_out_fd < 0) n->data_out_fd = net_connect(nc->host, nc->data_port, connect_timeout());
@@ -209,9 +209,9 @@ static int set_online(uint16_t id) {
 
 // Marca al nodo fuera de línea y limpia todo lo que dependía de él. Puede llamarse varias
 // veces por la misma caída (listener, envío fallido, heartbeat): solo la primera actúa.
-void node_down(uint16_t id, const char *reason) {
+void node_down(uint16_t id, const char* reason) {
     if (id >= cfg.node_count || id == self) return;
-    node_info_t *n = &nodes[id];
+    node_info_t* n = &nodes[id];
 
     pthread_rwlock_wrlock(&table_lock);
     int was_online = n->status == NODE_ONLINE;
@@ -227,12 +227,12 @@ void node_down(uint16_t id, const char *reason) {
     log_membership(LOG_INFO, id, "fuera de línea", reason);
 }
 
-/* ----- unión y salida ----- */
+// ----- unión y salida -----
 
 // Intenta unirse al nodo id: conecta, envía JOIN con la descripción de este nodo y espera el
 // JOIN_ACK. Devuelve 0 = en línea, 1 = no disponible (se reintenta luego), -1 = rechazó la unión.
 static int try_join(uint16_t id) {
-    node_info_t *n = &nodes[id];
+    node_info_t* n = &nodes[id];
     if (node_is_online(id)) return 0;
 
     int fd = net_connect(cfg.nodes[id].host, cfg.nodes[id].data_port, connect_timeout());
@@ -257,7 +257,7 @@ static int try_join(uint16_t id) {
 }
 
 // JOIN recibido: acepta al nodo si usa el mismo dsm.conf y le responde JOIN_ACK
-static void handle_join(const work_item_t *item) {
+static void handle_join(const work_item_t* item) {
     uint16_t id = item->from_node;
     uint8_t desc[DSM_NODE_DESC_LEN];
     fill_node_desc(desc);
@@ -286,7 +286,7 @@ static void handle_join(const work_item_t *item) {
 
 // LEAVE recibido: el nodo sale de forma ordenada. Antes de responder recupera sus páginas en
 // M, así el que sale no termina hasta que sus datos están a salvo en los homes.
-static void handle_leave(const work_item_t *item) {
+static void handle_leave(const work_item_t* item) {
     uint16_t id = item->from_node;
     coherence_recover_from(id);   // antes de que se vaya: devuelve lo que modificó
     stats_remember(id);           // y deja sus métricas finales para las consultas
@@ -296,7 +296,7 @@ static void handle_leave(const work_item_t *item) {
 }
 
 // Entrada de los mensajes de membresía (JOIN, LEAVE y la orden local de unirse)
-void node_handle(const work_item_t *item) {
+void node_handle(const work_item_t* item) {
     if (item->header.type == MSG_LEAVE) {
         handle_leave(item);
     } else if (item->from_node == self) {   // orden local del hilo de heartbeat
@@ -306,12 +306,12 @@ void node_handle(const work_item_t *item) {
     }
 }
 
-/* ----- heartbeat ----- */
+// ----- heartbeat -----
 
 // Hilo de heartbeat. Cada hb_interval_ms: envía un latido a cada nodo en línea, da por caído
 // al que lleva más de hb_timeout_ms sin mandar nada, revisa transacciones vencidas y reintenta
 // unirse a un nodo que no esté en línea.
-static void *heartbeat(void *arg) {
+static void* heartbeat(void* arg) {
     (void)arg;
     uint16_t retry = 0;
     while (!stopping) {
@@ -390,15 +390,15 @@ void node_leave_cluster(void) {
     }
 }
 
-/* ----- inicio y liberación ----- */
+// ----- inicio y liberación -----
 
 // Arma la tabla de nodos desde la configuración; solo este nodo empieza en línea
-int node_init(const dsm_config_t *c, uint16_t self_id) {
+int node_init(const dsm_config_t* c, uint16_t self_id) {
     cfg = *c;
     self = self_id;
     stopping = 0;
     for (uint16_t id = 0; id < c->node_count; id++) {
-        node_info_t *n = &nodes[id];
+        node_info_t* n = &nodes[id];
         memset(n, 0, sizeof *n);
         pthread_mutex_init(&n->send_lock, NULL);
         n->node_id = id;

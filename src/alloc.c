@@ -24,12 +24,12 @@ static int ready;
 static uint32_t home_first, home_count;
 
 // Asignaciones con páginas en este home; a lo sumo una por página
-static alloc_record_t *home_recs;
+static alloc_record_t* home_recs;
 static uint32_t n_home;
 static pthread_mutex_t home_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // Asignaciones que este proceso creó o adjuntó; crece según haga falta
-static alloc_record_t *own_recs;
+static alloc_record_t* own_recs;
 static uint32_t n_own, cap_own;
 static pthread_mutex_t own_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -42,10 +42,10 @@ static atomic_uint next_id;
 // la red, así que esperar una respuesta con él tomado no puede bloquear a otro nodo.
 static pthread_mutex_t create_lock = PTHREAD_MUTEX_INITIALIZER;
 
-/* ----- formato en la red ----- */
+// ----- formato en la red -----
 
 // alloc_desc (56 bytes): la asignación, o el tramo de ella que toca a un home
-static void put_desc(uint8_t *b, const alloc_record_t *r, uint32_t first, uint32_t count) {
+static void put_desc(uint8_t* b, const alloc_record_t* r, uint32_t first, uint32_t count) {
     net_put32(b, r->alloc_id);
     net_put32(b + 4, first);
     net_put32(b + 8, count);
@@ -56,8 +56,8 @@ static void put_desc(uint8_t *b, const alloc_record_t *r, uint32_t first, uint32
     memcpy(b + 24, r->tag, DSM_TAG_MAX);
 }
 
-// Inverso de put_desc. Deja en first_page y n_pages el tramo que viajó.
-static void get_desc(const uint8_t *b, alloc_record_t *r) {
+// Deja en first_page y n_pages el tramo que viajó.
+static void get_desc(const uint8_t* b, alloc_record_t* r) {
     r->alloc_id   = net_get32(b);
     r->first_page = net_get32(b + 4);
     r->n_pages    = net_get32(b + 8);
@@ -69,17 +69,17 @@ static void get_desc(const uint8_t *b, alloc_record_t *r) {
 }
 
 // Versiones públicas para stats.c: siempre la asignación completa
-void alloc_put_desc(uint8_t *b, const alloc_record_t *r) {
+void alloc_put_desc(uint8_t* b, const alloc_record_t* r) {
     put_desc(b, r, r->first_page, r->n_pages);
 }
 
-void alloc_get_desc(const uint8_t *b, alloc_record_t *r) {
+void alloc_get_desc(const uint8_t* b, alloc_record_t* r) {
     get_desc(b, r);
 }
 
 // Tramo de la asignación r que cae en las páginas del nodo node: la intersección de los dos
 // rangos. Devuelve 1 y el tramo en first/count, o 0 si la asignación no toca ese nodo.
-static int segment(const alloc_record_t *r, uint16_t node, uint32_t *first, uint32_t *count) {
+static int segment(const alloc_record_t* r, uint16_t node, uint32_t* first, uint32_t* count) {
     uint32_t node_first, node_count;
     if (pager_node_pages(node, &node_first, &node_count)) return 0;
     uint32_t begin = r->first_page > node_first ? r->first_page : node_first;
@@ -91,11 +91,11 @@ static int segment(const alloc_record_t *r, uint16_t node, uint32_t *first, uint
     return 1;
 }
 
-/* ----- lado del home ----- */
+// ----- lado del home -----
 
 // Reserva en este home el tramo de r y anota el registro. -1 si alguna página ya estaba ocupada.
 // home_recs tiene lugar para home_count registros: cada página es de a lo sumo una asignación.
-static int home_reserve(const alloc_record_t *r, uint32_t first, uint32_t count) {
+static int home_reserve(const alloc_record_t* r, uint32_t first, uint32_t count) {
     if (coherence_reserve(first, count, r->alloc_id, first - r->first_page, r->pid, r->node)) return -1;
     pthread_mutex_lock(&home_lock);
     home_recs[n_home] = *r;
@@ -141,7 +141,7 @@ static void release_node(uint16_t node) {
 }
 
 // Busca en la lista una asignación con ese nombre. 1 si la encontró.
-static int find_named(const alloc_record_t *list, uint32_t n, const char *name, alloc_record_t *out) {
+static int find_named(const alloc_record_t* list, uint32_t n, const char* name, alloc_record_t* out) {
     for (uint32_t i = 0; i < n; i++) {
         if (!(list[i].flags & ALLOC_NAMED) || strcmp(list[i].tag, name) != 0) continue;
         *out = list[i];
@@ -153,8 +153,8 @@ static int find_named(const alloc_record_t *list, uint32_t n, const char *name, 
 // Atiende los mensajes de asignación que llegan a este home:
 // ALLOC_MAP (envía el bitmap de libres), ALLOC_RESERVE (reserva un tramo), ALLOC_RELEASE
 // (libera un tramo) y NAME_LOOKUP (busca una asignación por nombre).
-void alloc_handle(const work_item_t *item) {
-    const msg_header_t *h = &item->header;
+void alloc_handle(const work_item_t* item) {
+    const msg_header_t* h = &item->header;
     uint16_t node = item->from_node;
     if (!ready) return;
     if (node == self) {   // orden local (node_down): liberar lo que asignó el nodo h->aux
@@ -165,7 +165,7 @@ void alloc_handle(const work_item_t *item) {
 
     if (h->type == MSG_ALLOC_MAP) {
         uint32_t len = (home_count + 7) / 8;
-        uint8_t *map = malloc(len);
+        uint8_t* map = malloc(len);
         if (!map) reply.status = ERR_BUSY;
         else {
             coherence_free_map(map);
@@ -208,15 +208,15 @@ void alloc_handle(const work_item_t *item) {
     }
 }
 
-/* ----- lado de quien asigna ----- */
+// ----- lado de quien asigna -----
 
 // Marca en is_free (un byte por página global) las páginas libres del nodo. Si el nodo no
 // responde, sus páginas quedan en 0 (no disponibles).
-static void load_free_pages(uint16_t node, uint8_t *is_free) {
+static void load_free_pages(uint16_t node, uint8_t* is_free) {
     uint32_t first, count;
     if (pager_node_pages(node, &first, &count)) return;
     uint32_t len = (count + 7) / 8;
-    uint8_t *map = calloc(1, len);
+    uint8_t* map = calloc(1, len);
     if (!map) return;
 
     int ok = 1;
@@ -232,7 +232,7 @@ static void load_free_pages(uint16_t node, uint8_t *is_free) {
 
 // First-fit: primer tramo de n páginas libres seguidas dentro de [begin, end). Cuenta las
 // libres consecutivas y se reinicia en cada ocupada. Devuelve 1 y el inicio, o 0 si no hay.
-static int find_run(const uint8_t *is_free, uint32_t begin, uint32_t end, uint32_t n, uint32_t *first) {
+static int find_run(const uint8_t* is_free, uint32_t begin, uint32_t end, uint32_t n, uint32_t* first) {
     uint32_t run = 0;
     for (uint32_t p = begin; p < end; p++) {
         run = is_free[p] ? run + 1 : 0;
@@ -245,7 +245,7 @@ static int find_run(const uint8_t *is_free, uint32_t begin, uint32_t end, uint32
 }
 
 // Libera la asignación en los homes con id menor que limit (todos si limit = node_count)
-static void release_homes(const alloc_record_t *r, uint16_t limit) {
+static void release_homes(const alloc_record_t* r, uint16_t limit) {
     for (uint16_t node = 0; node < limit; node++) {
         uint32_t first, count;
         if (!segment(r, node, &first, &count)) continue;
@@ -264,7 +264,7 @@ static void release_homes(const alloc_record_t *r, uint16_t limit) {
 
 // Reserva la asignación en cada home que toca, en orden de nodo. Las reservas no esperan:
 // si un home ya dio alguna página a otro, deshace lo reservado en los homes anteriores. 0 o -1.
-static int reserve_homes(const alloc_record_t *r) {
+static int reserve_homes(const alloc_record_t* r) {
     for (uint16_t node = 0; node < cfg.node_count; node++) {
         uint32_t first, count;
         if (!segment(r, node, &first, &count)) continue;
@@ -287,11 +287,11 @@ static int reserve_homes(const alloc_record_t *r) {
 }
 
 // Anota la asignación en la lista de este proceso; duplica la capacidad cuando se llena
-static int add_own(const alloc_record_t *r) {
+static int add_own(const alloc_record_t* r) {
     pthread_mutex_lock(&own_lock);
     if (n_own == cap_own) {
         uint32_t cap = cap_own ? cap_own * 2 : 16;
-        alloc_record_t *grown = realloc(own_recs, cap * sizeof *grown);
+        alloc_record_t* grown = realloc(own_recs, cap * sizeof *grown);
         if (!grown) {
             pthread_mutex_unlock(&own_lock);
             return -1;
@@ -307,7 +307,7 @@ static int add_own(const alloc_record_t *r) {
 // Crea una asignación de size bytes (redondeado a páginas enteras). Pasos de cada intento:
 // 1) junta el mapa de libres de todos los nodos, 2) busca un tramo (primero en este nodo,
 // luego en todo el espacio), 3) lo reserva en cada home. Devuelve 0 y el registro en *out.
-int alloc_create(uint64_t size, const char *tag, uint16_t flags, alloc_record_t *out) {
+int alloc_create(uint64_t size, const char* tag, uint16_t flags, alloc_record_t* out) {
     uint32_t total = pager_page_count();
     uint64_t pages = (size + cfg.page_size - 1) / cfg.page_size;
     if (!ready || pages == 0 || pages > total) return -1;
@@ -320,7 +320,7 @@ int alloc_create(uint64_t size, const char *tag, uint16_t flags, alloc_record_t 
     r.flags = flags;
     if (tag) strncpy(r.tag, tag, DSM_TAG_MAX - 1);
 
-    uint8_t *is_free = malloc(total);
+    uint8_t* is_free = malloc(total);
     if (!is_free) return -1;
     int done = 0;
     pthread_mutex_lock(&create_lock);
@@ -370,7 +370,7 @@ int alloc_destroy(uint32_t first_page) {
 }
 
 // Busca una asignación con nombre: primero en este home y luego preguntando a cada nodo
-int alloc_find(const char *name, alloc_record_t *out) {
+int alloc_find(const char* name, alloc_record_t* out) {
     if (!ready) return -1;
     // Responden los homes, que saben si sigue existiendo; lo anotado en este proceso
     // puede ser de una asignación que otro ya liberó
@@ -395,7 +395,7 @@ int alloc_find(const char *name, alloc_record_t *out) {
 
 // Anota en este proceso una asignación ajena (dsm_attach). ALLOC_ATTACHED evita que se
 // libere cuando este proceso termina: no es suya.
-int alloc_attach(const alloc_record_t *rec) {
+int alloc_attach(const alloc_record_t* rec) {
     // Si este proceso ya la tiene (la creó o la adjuntó antes) no se anota otra vez
     int known = 0;
     pthread_mutex_lock(&own_lock);
@@ -407,6 +407,20 @@ int alloc_attach(const alloc_record_t *rec) {
     alloc_record_t r = *rec;
     r.flags |= ALLOC_ATTACHED;
     return add_own(&r);
+}
+
+// Quita de este proceso una asignación adjuntada, sin liberarla en sus homes: la asignación
+// sigue para los demás. -1 si este proceso no adjuntó una asignación que empiece en first_page.
+int alloc_detach(uint32_t first_page) {
+    int found = 0;
+    pthread_mutex_lock(&own_lock);
+    for (uint32_t i = 0; i < n_own && !found; i++) {
+        if (own_recs[i].first_page != first_page || !(own_recs[i].flags & ALLOC_ATTACHED)) continue;
+        own_recs[i] = own_recs[--n_own];
+        found = 1;
+    }
+    pthread_mutex_unlock(&own_lock);
+    return found ? 0 : -1;
 }
 
 // Al salir el proceso: libera sus asignaciones sin nombre y que creó él mismo
@@ -426,10 +440,10 @@ void alloc_release_own(void) {
     }
 }
 
-/* ----- consultas, inicio y liberación ----- */
+// ----- consultas, inicio y liberación -----
 
 // Copian hasta max registros y devuelven cuántos hay en total (puede ser más que max)
-uint32_t alloc_list_home(alloc_record_t *out, uint32_t max) {
+uint32_t alloc_list_home(alloc_record_t* out, uint32_t max) {
     pthread_mutex_lock(&home_lock);
     uint32_t n = n_home;
     for (uint32_t i = 0; i < n && i < max; i++) out[i] = home_recs[i];
@@ -437,7 +451,7 @@ uint32_t alloc_list_home(alloc_record_t *out, uint32_t max) {
     return n;
 }
 
-uint32_t alloc_list_own(alloc_record_t *out, uint32_t max) {
+uint32_t alloc_list_own(alloc_record_t* out, uint32_t max) {
     pthread_mutex_lock(&own_lock);
     uint32_t n = n_own;
     for (uint32_t i = 0; i < n && i < max; i++) out[i] = own_recs[i];
@@ -445,7 +459,7 @@ uint32_t alloc_list_own(alloc_record_t *out, uint32_t max) {
     return n;
 }
 
-int alloc_init(const dsm_config_t *c, uint16_t self_id) {
+int alloc_init(const dsm_config_t* c, uint16_t self_id) {
     cfg = *c;
     self = self_id;
     if (pager_node_pages(self, &home_first, &home_count)) return -1;

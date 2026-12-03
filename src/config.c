@@ -28,7 +28,7 @@ static const char* KEYS[NUM_KEYS] = {
     "max_pending", "max_payload", "log_level"
 };
 
-static void set_defaults(dsm_config_t *c) {
+static void set_defaults(dsm_config_t* c) {
     memset(c, 0, sizeof *c);
     c->default_node_memory = 1048576;
     c->base_address = 0x200000000000ULL;
@@ -50,8 +50,8 @@ static char* trim(char* s) {
 }
 
 // Convierte un numero decimal o hexadecimal en formato char a uint64_t.
-static int parse_u64(const char *s, uint64_t *out) {
-    char *end;
+static int parse_u64(const char* s, uint64_t* out) {
+    char* end;
     errno = 0;
     if (*s == '-') return -1; // rechazar negativos, strtoull lo aceptaria como un numero enorme
     unsigned long long v = strtoull(s, &end, 0);
@@ -60,22 +60,22 @@ static int parse_u64(const char *s, uint64_t *out) {
     return 0;
 }
 
-static void hash_line(uint64_t *h, const char *s) {
+static void hash_line(uint64_t* h, const char* s) {
     // ULL: sufijo literal que indica el tipo del numero unsigned long long
     for (; *s; s++) { *h ^= (unsigned char)*s; *h *= 1099511628211ULL; }
     *h ^= '\n'; *h *= 1099511628211ULL; // constante fija del alg
 }
 
-static int find_key(const char *key) {
+static int find_key(const char* key) {
     for (int i = 0; i < NUM_KEYS; i++)
         if (strcmp(key, KEYS[i]) == 0) return i;
     return -1;
 }
 
 // Guarda val en una key segun k_id; 0 si se pudo convertir, -1 si no
-static int set_param(dsm_config_t *c, int k_id, const char *val) {
+static int set_param(dsm_config_t* c, int k_id, const char* val) {
     if (k_id == K_LOG_LEVEL) {
-        const char *levels[] = { "error", "warn", "info", "debug" };
+        const char* levels[] = { "error", "warn", "info", "debug" };
         for (int k = 0; k < 4; k++) {
             if (strcmp(val, levels[k]) == 0) {
                 c->log_level = (uint8_t)k;
@@ -109,7 +109,7 @@ static int set_param(dsm_config_t *c, int k_id, const char *val) {
 }
 
 // Lectura de nodos
-static int parse_node(dsm_config_t *c, const char *path, int node_n,
+static int parse_node(dsm_config_t* c, const char* path, int node_n,
             int* node_ln, char node_lines[DSM_MAX_NODES][LINE_MAX_LEN]) {
     c->node_count = node_n; // ya el n max fue evaluado, y por ende aprobado
     char host[DSM_HOST_MAX + 1]; // +1 para '\0'
@@ -138,7 +138,7 @@ static int parse_node(dsm_config_t *c, const char *path, int node_n,
     return 0;
 }
 
-static int validate(const dsm_config_t *c, const char *path) {
+static int validate(const dsm_config_t* c, const char* path) {
     long os_page = sysconf(_SC_PAGESIZE);
 
     // valida que sea potencia de 2 con las propiedas de numeros binarios
@@ -193,7 +193,7 @@ static int validate(const dsm_config_t *c, const char *path) {
 
     // validaciones de nodos y puertos sin repetir
     for (int i = 0; i < c->node_count; i++) {
-        const node_config_t *node = &c->nodes[i];
+        const node_config_t* node = &c->nodes[i];
         if (node->memory_bytes == 0 || node->memory_bytes % c->page_size) {
             fprintf(stderr, "%s: node %d: memoria no es multiplo de page_size\n", path, i);
             return -1;
@@ -209,7 +209,7 @@ static int validate(const dsm_config_t *c, const char *path) {
         }
         // revisar que no haya puertos repetidos con otros nodos
         for (int j = 0; j < i; j++) {
-            const node_config_t *tmp = &c->nodes[j];
+            const node_config_t* tmp = &c->nodes[j];
             if (node->data_port == tmp->data_port || node->data_port == tmp->hb_port ||
                 node->hb_port   == tmp->data_port || node->hb_port   == tmp->hb_port) {
                 fprintf(stderr, "%s: node %d: puerto repetido con node %d\n", path, i, j);
@@ -238,7 +238,7 @@ static int validate(const dsm_config_t *c, const char *path) {
 }
 
 int dsm_config_load(const char* path, dsm_config_t* c) {
-    FILE *file = fopen(path, "r");
+    FILE* file = fopen(path, "r");
     if (file == NULL) {
         fprintf(stderr, "%s: %s\n", path, strerror(errno));
         return -1;
@@ -267,10 +267,11 @@ int dsm_config_load(const char* path, dsm_config_t* c) {
         if (*s == '\0') continue;
 
         // Separar en clave y valor
-        char *eq = strchr(s, '=');
+        char* eq = strchr(s, '=');
         if (!eq) { fprintf(stderr, "%s:%d: falta '='\n", path, ln); goto out; }
         *eq = '\0';
-        char *key = trim(s), *val = trim(eq + 1);
+        char* key = trim(s);
+        char* val = trim(eq + 1);
 
         if (*key == '\0') { fprintf(stderr, "%s:%d: clave vacia\n", path, ln); goto out; }
 

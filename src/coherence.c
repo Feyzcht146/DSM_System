@@ -109,12 +109,12 @@ static void invalidate_copy(uint32_t page, uint16_t node) {
     net_request(node, &h, NULL, NULL, 0);   // si falla, el nodo cayó y ya no tiene copia
 }
 
-/* ----- transacción en el home ----- */
+// ----- transacción en el home -----
 
 // Atiende la solicitud de node sobre una página de este home. Se llama con busy tomado para
 // esa página; busy se libera al llegar PAGE_ACK (o si la transacción se aborta).
 static void serve_request(uint32_t page, uint16_t node, uint8_t access, uint32_t req_id) {
-    dir_entry_t *e = entry_of(page);
+    dir_entry_t* e = entry_of(page);
     // Copia el estado y suelta el lock: los pasos 1 y 2 esperan respuestas de la red.
     // Nadie más cambia la entrada mientras tanto porque busy está tomado.
     pthread_mutex_lock(&e->lock);
@@ -178,7 +178,7 @@ static void serve_request(uint32_t page, uint16_t node, uint8_t access, uint32_t
 // Atiende la primera solicitud de la cola de la página (release_busy la dejó lista).
 // Busy ya está tomado desde la transacción anterior.
 void coherence_serve_ready(uint32_t page) {
-    dir_entry_t *e = entry_of(page);
+    dir_entry_t* e = entry_of(page);
     pthread_mutex_lock(&e->lock);
     if (e->q_len == 0) {   // la solicitud que esperaba era de un nodo que cayó
         e->busy = 0;
@@ -192,11 +192,11 @@ void coherence_serve_ready(uint32_t page) {
     serve_request(page, w.node, w.access, w.req_id);
 }
 
-/* ----- mensajes recibidos ----- */
+// ----- mensajes recibidos -----
 
 // PAGE_REQUEST: si la página está libre la atiende ya; si está ocupada, encola la solicitud
-static void handle_page_request(const msg_header_t *h, uint16_t node) {
-    dir_entry_t *e = entry_of(h->page);
+static void handle_page_request(const msg_header_t* h, uint16_t node) {
+    dir_entry_t* e = entry_of(h->page);
     // Página que no es de este home o acceso inválido: responde error de protocolo
     if (!e || (h->access != ACCESS_READ && h->access != ACCESS_WRITE)) {
         msg_header_t reply = { .type = MSG_PAGE_DATA, .flags = FLAG_IS_REPLY, .req_id = h->req_id,
@@ -229,8 +229,8 @@ static void handle_page_request(const msg_header_t *h, uint16_t node) {
 }
 
 // PAGE_ACK: el solicitante instaló la página (o no pudo). Cierra la transacción.
-static void handle_page_ack(const msg_header_t *h, uint16_t node) {
-    dir_entry_t *e = entry_of(h->page);
+static void handle_page_ack(const msg_header_t* h, uint16_t node) {
+    dir_entry_t* e = entry_of(h->page);
     if (!e) return;
     pthread_mutex_lock(&e->lock);
     int mine = e->busy && e->transac_req_id == h->req_id && e->transac_node == node;
@@ -240,7 +240,7 @@ static void handle_page_ack(const msg_header_t *h, uint16_t node) {
 }
 
 // INVALIDATE: el home ordena borrar la copia local; responde INVALIDATE_ACK
-static void handle_invalidate(const msg_header_t *h, uint16_t node) {
+static void handle_invalidate(const msg_header_t* h, uint16_t node) {
     atomic_fetch_add(&dsm_counters.inval_received, 1);
     pager_downgrade(h->page, PAGE_INVALID);
     msg_header_t reply = { .type = MSG_INVALIDATE_ACK, .flags = FLAG_IS_REPLY,
@@ -249,7 +249,7 @@ static void handle_invalidate(const msg_header_t *h, uint16_t node) {
 }
 
 // OWNER_FETCH: el home pide la versión que este nodo tiene en M. Responde con los datos.
-static void handle_owner_fetch(const msg_header_t *h, uint16_t node) {
+static void handle_owner_fetch(const msg_header_t* h, uint16_t node) {
     uint8_t keep = h->access == ACCESS_WRITE ? PAGE_INVALID : PAGE_SHARED;
     // Primero quita el permiso de escritura y después envía: así ningún hilo local cambia la
     // página mientras se copia, y lo que llega al home es la versión final.
@@ -268,8 +268,8 @@ static void handle_owner_fetch(const msg_header_t *h, uint16_t node) {
 }
 
 // Punto de entrada de los mensajes de coherencia; lo llama el hilo de servicio de la red
-void coherence_handle(const work_item_t *item) {
-    const msg_header_t *h = &item->header;
+void coherence_handle(const work_item_t* item) {
+    const msg_header_t* h = &item->header;
     uint16_t node = item->from_node;
     if (h->type == MSG_PAGE_REQUEST) {
         handle_page_request(h, node);
@@ -285,14 +285,14 @@ void coherence_handle(const work_item_t *item) {
     }
 }
 
-/* ----- lado del solicitante: lo usa el servicio de fallos ----- */
+// ----- lado del solicitante: lo usa el servicio de fallos -----
 
 // Pide la página a su home y bloquea hasta recibir PAGE_DATA. Los datos llegan directo a
 // sys_view. Devuelve ST_OK, un error del home (> 0) o -1 si no hay red.
 // Si el home es este mismo nodo, la solicitud no usa socket (node_send la entrega con
 // net_deliver), pero entra a la misma cola que las remotas: así el home serializa todas las
 // solicitudes de una página, sean locales o remotas.
-int coherence_acquire(uint32_t page, uint8_t access, uint32_t *req_id) {
+int coherence_acquire(uint32_t page, uint8_t access, uint32_t* req_id) {
     *req_id = 0;
     if (!ready) return -1;   // sin red: el paginador resuelve solo sus propias páginas
     msg_header_t h = { .type = MSG_PAGE_REQUEST, .page = page, .access = access };
@@ -312,7 +312,7 @@ void coherence_confirm(uint32_t page, uint32_t req_id, int ok) {
     node_send(pager_page_home(page), &h, NULL);
 }
 
-/* ----- salida y caída de nodos ----- */
+// ----- salida y caída de nodos -----
 
 // Salida ordenada de node (LEAVE): trae al home las páginas que node tenía en M, para que
 // sus datos no se pierdan cuando se vaya.
@@ -320,7 +320,7 @@ void coherence_recover_from(uint16_t node) {
     if (!ready) return;
     uint32_t recovered = 0;
     for (uint32_t i = 0; i < home_count; i++) {
-        dir_entry_t *e = &dir[i];
+        dir_entry_t* e = &dir[i];
         uint32_t page = home_first + i;
         int taken = 0;
         // Toma busy de la página, esperando hasta 2 s a que termine la transacción en curso
@@ -353,7 +353,7 @@ void coherence_node_down(uint16_t node) {
     if (!ready) return;
     uint32_t lost = 0;
     for (uint32_t i = 0; i < home_count; i++) {
-        dir_entry_t *e = &dir[i];
+        dir_entry_t* e = &dir[i];
         pthread_mutex_lock(&e->lock);
         if (e->dir_state == DIR_MODIFIED && e->owner == node) {
             e->alloc_state = ALLOC_LOST;   // la única copia válida estaba en ese nodo
@@ -389,7 +389,7 @@ void coherence_tick(void) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     for (uint32_t i = 0; i < home_count; i++) {
-        dir_entry_t *e = &dir[i];
+        dir_entry_t* e = &dir[i];
         pthread_mutex_lock(&e->lock);
         int expired = e->busy && e->transac_req_id != 0 &&
                       (now.tv_sec > e->transac_deadline.tv_sec ||
@@ -405,7 +405,7 @@ void coherence_tick(void) {
     }
 }
 
-/* ----- asignación de las páginas de este home ----- */
+// ----- asignación de las páginas de este home -----
 
 // Páginas de este home que no pertenecen a ninguna asignación
 uint32_t coherence_free_pages(void) {
@@ -414,7 +414,7 @@ uint32_t coherence_free_pages(void) {
 
 // Llena un bitmap con las páginas home libres (bit i = página home_first + i libre).
 // Lo envía ALLOC_MAP para que otro nodo busque un tramo libre.
-void coherence_free_map(uint8_t *map) {
+void coherence_free_map(uint8_t* map) {
     memset(map, 0, (home_count + 7) / 8);
     for (uint32_t i = 0; ready && i < home_count; i++) {
         pthread_mutex_lock(&dir[i].lock);
@@ -428,7 +428,7 @@ void coherence_free_map(uint8_t *map) {
 // order es la posición de la primera página dentro de la asignación.
 int coherence_reserve(uint32_t first, uint32_t count, uint32_t alloc_id, uint32_t order,
                       int32_t pid, uint16_t node) {
-    dir_entry_t *e = ready ? entry_of(first) : NULL;
+    dir_entry_t* e = ready ? entry_of(first) : NULL;
     if (!e || count == 0 || count > home_count - (first - home_first)) return -1;
 
     pthread_mutex_lock(&alloc_lock);
@@ -455,7 +455,7 @@ int coherence_reserve(uint32_t first, uint32_t count, uint32_t alloc_id, uint32_
 
 // Deja una página de este home sin copias en ningún nodo y con su contenido en cero
 static void reset_page(uint32_t page) {
-    dir_entry_t *e = entry_of(page);
+    dir_entry_t* e = entry_of(page);
     int taken = 0;
     // Toma busy, esperando hasta 2 s a que termine la transacción en curso
     for (int tries = 0; tries < 2000 && !taken; tries++) {
@@ -486,7 +486,7 @@ static void reset_page(uint32_t page) {
 // contenido y las marca libres. Las páginas de otra asignación no se tocan.
 void coherence_release(uint32_t alloc_id, uint32_t first, uint32_t count) {
     for (uint32_t page = first; ready && page < first + count; page++) {
-        dir_entry_t *e = entry_of(page);
+        dir_entry_t* e = entry_of(page);
         if (!e) continue;
         pthread_mutex_lock(&e->lock);
         int mine = e->alloc_id == alloc_id;
@@ -504,11 +504,11 @@ void coherence_release(uint32_t alloc_id, uint32_t first, uint32_t count) {
     }
 }
 
-/* ----- consultas, inicio y liberación ----- */
+// ----- consultas, inicio y liberación -----
 
 // Copia la entrada del directorio bajo su lock (sin copiar el mutex ni la cola)
-int coherence_dir_info(uint32_t page, dir_entry_t *out) {
-    dir_entry_t *e = ready ? entry_of(page) : NULL;
+int coherence_dir_info(uint32_t page, dir_entry_t* out) {
+    dir_entry_t* e = ready ? entry_of(page) : NULL;
     if (!e) return -1;
     pthread_mutex_lock(&e->lock);
     out->copyset     = e->copyset;
@@ -526,7 +526,7 @@ int coherence_dir_info(uint32_t page, dir_entry_t *out) {
 }
 
 // Crea el directorio de las páginas home de este nodo; todas empiezan libres y sin copias
-int coherence_init(const dsm_config_t *c, uint16_t self_id) {
+int coherence_init(const dsm_config_t* c, uint16_t self_id) {
     cfg = *c;
     self = self_id;
     if (pager_node_pages(self, &home_first, &home_count)) return -1;

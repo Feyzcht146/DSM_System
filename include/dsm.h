@@ -30,9 +30,10 @@ enum { DSM_NODE_AUTO = -1 };
 
 // Inicia este proceso como el nodo node_id del clúster de config_path: reserva el espacio
 // DSM, abre sus puertos y se une a los nodos que estén en línea. No espera a los demás.
+// Con config_path NULL usa la variable de entorno DSM_CONF o, si no existe, "dsm.conf".
 // Errores: DSM_ERR_STATE, DSM_ERR_CONFIG, DSM_ERR_NODE, DSM_ERR_MEMORY, DSM_ERR_NETWORK,
 // DSM_ERR_REJECTED. Si falla no deja nada reservado.
-int dsm_init(const char *config_path, int node_id);
+int dsm_init(const char* config_path, int node_id);
 
 // Sale del clúster de forma ordenada y libera el espacio DSM. Antes, los demás hilos
 // deben dejar de usar memoria DSM. Error: DSM_ERR_STATE si no estaba iniciado.
@@ -54,24 +55,31 @@ int dsm_thread_unregister(void);
 // empieza en cero. tag es una etiqueta opcional (puede ser NULL) que se ve en las
 // consultas. Devuelve NULL si falla; el motivo queda en dsm_last_error():
 // DSM_ERR_STATE, DSM_ERR_ARG, DSM_ERR_NOMEM.
-void *dsm_alloc(size_t size, const char *tag);
+void* dsm_alloc(size_t size, const char* tag);
 
 // Como dsm_alloc, con un nombre que otros procesos usan en dsm_attach. No se libera sola
 // cuando termina quien la creó. Errores: los de dsm_alloc y DSM_ERR_EXISTS.
-void *dsm_alloc_named(const char *name, size_t size);
+void* dsm_alloc_named(const char* name, size_t size);
 
 // Dirección de la asignación llamada name, creada por cualquier proceso del clúster.
 // Si size no es NULL deja ahí su tamaño en bytes. Devuelve NULL si falla; errores:
 // DSM_ERR_STATE, DSM_ERR_ARG, DSM_ERR_NOTFOUND.
-void *dsm_attach(const char *name, size_t *size);
+void* dsm_attach(const char* name, size_t* size);
 
 // Libera una asignación de este proceso (creada o adjuntada): sus páginas quedan libres
-// en sus nodos y se invalidan las copias que hubiera. ptr es la dirección que devolvió
-// dsm_alloc, dsm_alloc_named o dsm_attach. Errores: DSM_ERR_STATE, DSM_ERR_ARG.
+// en sus nodos y se invalidan las copias que hubiera. Es para todos: también deja de existir
+// para los procesos que la adjuntaron. ptr es la dirección que devolvió dsm_alloc,
+// dsm_alloc_named o dsm_attach. Errores: DSM_ERR_STATE, DSM_ERR_ARG.
 // Al salir (dsm_shutdown o caída del nodo) las asignaciones sin nombre se liberan solas.
-int dsm_free(void *ptr);
+int dsm_free(void* ptr);
 
-/* ----- consultas: sirven desde cualquier nodo, sobre un nodo o sobre todo el clúster ----- */
+// Suelta una asignación adjuntada con dsm_attach sin liberarla: sigue existiendo para su
+// creador y para los demás que la adjuntaron, y se puede volver a adjuntar. No quita el
+// acceso a las páginas: la dirección sigue siendo válida mientras la asignación exista.
+// Errores: DSM_ERR_STATE, DSM_ERR_ARG (ptr no es una asignación adjuntada por este proceso).
+int dsm_detach(void* ptr);
+
+// ----- consultas: sirven desde cualquier nodo, sobre un nodo o sobre todo el clúster -----
 
 enum { DSM_ALL_NODES = -1 };                                      // en lugar de un node_id
 enum { DSM_NODE_UNKNOWN = 0, DSM_NODE_ONLINE, DSM_NODE_OFFLINE }; // dsm_node_info_t.status
@@ -100,7 +108,7 @@ typedef struct {                // una página, vista por el nodo que responde
 
 typedef struct {                // una asignación
     uint32_t id, first_page, n_pages;
-    void    *addr;
+    void*    addr;
     size_t   size;
     int      pid, node;             // proceso que la creó y su nodo
     int      named;                 // 1 si tiene nombre
@@ -120,32 +128,28 @@ typedef struct {                // un proceso (cada proceso es un nodo) y sus m�
     uint64_t fault_ns_total, fault_ns_max;          // latencia de resolución de fallos
 } dsm_stats_t;
 
-// Las que llenan un arreglo copian hasta max elementos y devuelven cuántos hay en total
-// (puede ser más que max), o un error negativo. node puede ser DSM_ALL_NODES.
-// Errores: DSM_ERR_STATE, DSM_ERR_NODE (el nodo no existe o no está en línea).
-
 // Tabla de nodos de dsm.conf con su estado.
-int dsm_get_nodes(dsm_node_info_t *out, int max);
+int dsm_get_nodes(dsm_node_info_t* out, int max);
 
 // Páginas en uso de un nodo: las que tienen copia ahí y las suyas asignadas o con copias.
 // Con DSM_ALL_NODES, una entrada por página, la que da su home.
-int dsm_get_page_table(int node, dsm_page_info_t *out, int max);
+int dsm_get_page_table(int node, dsm_page_info_t* out, int max);
 
-// Asignaciones con páginas en un nodo; con DSM_ALL_NODES, todas, sin repetir.
+// Asignaciones con páginas en un nodo; todas con DSM_ALL_NODES, sin repetir.
 // Ordenadas por primera página.
-int dsm_get_allocs(int node, dsm_alloc_info_t *out, int max);
+int dsm_get_allocs(int node, dsm_alloc_info_t* out, int max);
 
 // Proceso y métricas de un nodo en línea. Devuelve DSM_OK o un error.
-int dsm_get_stats(int node, dsm_stats_t *out);
+int dsm_get_stats(int node, dsm_stats_t* out);
 
 // Procesos del clúster: los de los nodos en línea y el último de cada nodo que salió
 // de forma ordenada (con las métricas que tenía al salir).
-int dsm_get_procs(dsm_stats_t *out, int max);
+int dsm_get_procs(dsm_stats_t* out, int max);
 
 // Código del último error de este hilo en una función que devuelve puntero.
 int dsm_last_error(void);
 
 // Texto que describe un código de error; nunca devuelve NULL.
-const char *dsm_strerror(int code);
+const char* dsm_strerror(int code);
 
 #endif

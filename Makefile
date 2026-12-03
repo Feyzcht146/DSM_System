@@ -7,18 +7,20 @@ LIB_OBJ = src/config.o src/pager.o src/coherence.o src/alloc.o src/stats.o src/n
 LIB  = libdsm.a
 BIN  = dsm_system
 CONF = dsm.conf
-NODE = 0
 
-TESTS = tests/test_config tests/test_pager tests/test_cluster tests/test_api
+# Aplicaciones de validación: la original tal cual (para comparar) y la versión DSM
+APPS = apps/radix_sort/radix_original apps/radix_sort/radix_dsm \
+       apps/heat/laplace_original apps/heat/laplace_dsm
 
-.PHONY: all run test asan clean
+.PHONY: all run clean apps
 
 all: $(LIB) $(BIN)
 
 $(LIB): $(LIB_OBJ)
 	ar rcs $@ $^
 
-$(BIN): src/main.o $(LIB)
+# report.o (summary y html) solo lo usa la consola: no va en la biblioteca
+$(BIN): src/main.o src/report.o $(LIB)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
 
 # recompila si cambia el .c o algún .h
@@ -28,31 +30,19 @@ src/%.o: src/%.c src/*.h include/*.h
 run: $(BIN)
 	./$(BIN) $(CONF)
 
-tests/%.o: tests/%.c src/*.h include/*.h
-	$(CC) $(CFLAGS) -Iinclude -Isrc -c $< -o $@
+apps: $(APPS)
 
-tests/test_config: tests/test_config.o src/config.o
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+apps/radix_sort/radix_original: apps/radix_sort/original/main.c
+	$(CC) -O2 $< -o $@ $(LDFLAGS)
 
-tests/test_pager: tests/test_pager.o $(LIB)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+apps/radix_sort/radix_dsm: apps/radix_sort/dsm/main.c $(LIB) include/dsm.h
+	$(CC) -O2 -Iinclude $< $(LIB) -o $@ $(LDFLAGS)
 
-tests/test_cluster: tests/test_cluster.o
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+apps/heat/laplace_original: apps/heat/original/laplace_pth.c
+	$(CC) -O2 $< -o $@ $(LDFLAGS) -lm
 
-tests/test_api: tests/test_api.o $(LIB)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
-
-# pruebas de la configuración, del paginador como el nodo NODE (make test NODE=1), del
-# clúster con tres nodos locales y de la API (usan los puertos de $(CONF))
-test: $(BIN) $(TESTS)
-	./tests/test_config $(CONF)
-	./tests/test_pager $(CONF) $(NODE)
-	./tests/test_cluster ./$(BIN) $(CONF)
-	./tests/test_api ./$(BIN) $(CONF)
-
-asan: clean
-	$(MAKE) all $(TESTS) CFLAGS="$(CFLAGS) -fsanitize=address -fno-omit-frame-pointer" LDFLAGS="$(LDFLAGS) -fsanitize=address"
+apps/heat/laplace_dsm: apps/heat/dsm/laplace_pth.c $(LIB) include/dsm.h
+	$(CC) -O2 -Iinclude $< $(LIB) -o $@ $(LDFLAGS) -lm
 
 clean:
-	rm -f src/*.o tests/*.o $(LIB) $(BIN) $(TESTS)
+	rm -f src/*.o $(LIB) $(BIN) $(APPS)

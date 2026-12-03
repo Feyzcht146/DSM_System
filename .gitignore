@@ -2,5 +2,10 @@ Diagramas/
 Informe_tecnico/
 */*.o
 dsm_system
-tests/
 libdsm.a
+apps/radix_sort/radix_original
+apps/radix_sort/radix_dsm
+apps/heat/laplace_original
+apps/heat/laplace_dsm
+grid_pth.txt
+dsm_nodo*.html

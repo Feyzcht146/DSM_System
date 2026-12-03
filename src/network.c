@@ -38,7 +38,7 @@ static struct pollfd conns[MAX_CONNS];
 static int conn_node[MAX_CONNS];    // nodo que envía por esa conexión; -1 = aún no se sabe
 static int n_conns;
 
-static pending_req_t *pending;      // max_pending solicitudes en espera de respuesta
+static pending_req_t* pending;      // max_pending solicitudes en espera de respuesta
 static pthread_mutex_t pending_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_uint last_req_id;     // último req_id usado; cada solicitud toma el siguiente
 
@@ -49,17 +49,17 @@ static pthread_t listener_thread, worker_threads[UINT8_MAX], service_threads[UIN
 static int listener_started, n_workers, n_service;
 static atomic_int stopping;
 
-/* ----- formato de los mensajes: enteros en orden de red, campo a campo ----- */
+// ----- formato de los mensajes: enteros en orden de red, campo a campo -----
 
-void net_put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
-void net_put32(uint8_t *p, uint32_t v) { net_put16(p, (uint16_t)(v >> 16)); net_put16(p + 2, (uint16_t)v); }
-void net_put64(uint8_t *p, uint64_t v) { net_put32(p, (uint32_t)(v >> 32)); net_put32(p + 4, (uint32_t)v); }
-uint16_t net_get16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
-uint32_t net_get32(const uint8_t *p) { return (uint32_t)net_get16(p) << 16 | net_get16(p + 2); }
-uint64_t net_get64(const uint8_t *p) { return (uint64_t)net_get32(p) << 32 | net_get32(p + 4); }
+void net_put16(uint8_t* p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
+void net_put32(uint8_t* p, uint32_t v) { net_put16(p, (uint16_t)(v >> 16)); net_put16(p + 2, (uint16_t)v); }
+void net_put64(uint8_t* p, uint64_t v) { net_put32(p, (uint32_t)(v >> 32)); net_put32(p + 4, (uint32_t)v); }
+uint16_t net_get16(const uint8_t* p) { return (uint16_t)(p[0] << 8 | p[1]); }
+uint32_t net_get32(const uint8_t* p) { return (uint32_t)net_get16(p) << 16 | net_get16(p + 2); }
+uint64_t net_get64(const uint8_t* p) { return (uint64_t)net_get32(p) << 32 | net_get32(p + 4); }
 
 // Escribe el encabezado en los DSM_HEADER_LEN bytes que viajan por la red
-static void encode_header(const msg_header_t *h, uint8_t *b) {
+static void encode_header(const msg_header_t* h, uint8_t* b) {
     net_put32(b, h->dsm_id);
     b[4] = h->version;
     b[5] = h->type;
@@ -76,7 +76,7 @@ static void encode_header(const msg_header_t *h, uint8_t *b) {
 }
 
 // Inverso de encode_header
-static void decode_header(const uint8_t *b, msg_header_t *h) {
+static void decode_header(const uint8_t* b, msg_header_t* h) {
     h->dsm_id      = net_get32(b);
     h->version     = b[4];
     h->type        = b[5];
@@ -94,7 +94,7 @@ static void decode_header(const uint8_t *b, msg_header_t *h) {
 
 // Valida el encabezado recibido: protocolo, tipo, origen, destino y tamaños. No se confía en
 // lo que llega por la red; un mensaje inválido cierra la conexión.
-static int valid_header(const msg_header_t *h) {
+static int valid_header(const msg_header_t* h) {
     if (h->dsm_id != DSM_PROTOCOL_ID || h->version != DSM_PROTOCOL_VERSION) return 0;
     if (h->type == 0 || h->type >= MSG_TYPE_COUNT) return 0;
     if (h->src >= cfg.node_count || h->src == self || h->dst != self) return 0;
@@ -102,11 +102,11 @@ static int valid_header(const msg_header_t *h) {
     return 1;
 }
 
-/* ----- envío y recepción completos: TCP es un flujo de bytes, no de mensajes ----- */
+// ----- envío y recepción completos: TCP es un flujo de bytes, no de mensajes -----
 
 // Envía len bytes completos. -1 si la conexión falló.
-static int send_all(int fd, const void *buf, size_t len) {
-    const char *p = buf;
+static int send_all(int fd, const void* buf, size_t len) {
+    const char* p = buf;
     while (len > 0) {
         ssize_t n = send(fd, p, len, MSG_NOSIGNAL);   // sin SIGPIPE si el otro lado cerró
         if (n < 0 && errno == EINTR) continue;
@@ -118,8 +118,8 @@ static int send_all(int fd, const void *buf, size_t len) {
 }
 
 // Recibe len bytes completos. -1 si la conexión se cerró o falló.
-static int recv_all(int fd, void *buf, size_t len) {
-    char *p = buf;
+static int recv_all(int fd, void* buf, size_t len) {
+    char* p = buf;
     while (len > 0) {
         ssize_t n = recv(fd, p, len, 0);
         if (n < 0 && errno == EINTR) continue;
@@ -143,7 +143,7 @@ static int discard(int fd, uint32_t len) {
 }
 
 // Envía encabezado y carga por el socket fd y cuenta el mensaje en las métricas
-int net_send_fd(int fd, const msg_header_t *h, const void *payload) {
+int net_send_fd(int fd, const msg_header_t* h, const void* payload) {
     atomic_fetch_add(&dsm_counters.msgs_sent, 1);
     atomic_fetch_add(&dsm_counters.bytes_sent, DSM_HEADER_LEN + h->payload_len);
     uint8_t raw[DSM_HEADER_LEN];
@@ -163,7 +163,7 @@ static void set_socket_options(int fd) {
 }
 
 // Abre una conexión TCP a host:port esperando a lo sumo timeout_ms. Devuelve el socket o -1.
-int net_connect(const char *host, uint16_t port, int timeout_ms) {
+int net_connect(const char* host, uint16_t port, int timeout_ms) {
     char service[8];
     struct addrinfo hints, *res;
     memset(&hints, 0, sizeof hints);
@@ -202,7 +202,7 @@ int net_connect(const char *host, uint16_t port, int timeout_ms) {
 
 // 1 si este equipo puede escuchar en host:port (la IP es suya y el puerto está libre).
 // dsm_init la usa para elegir solo qué línea node de la configuración le corresponde.
-int net_can_listen(const char *host, uint16_t port) {
+int net_can_listen(const char* host, uint16_t port) {
     char service[8];
     struct addrinfo hints, *res;
     memset(&hints, 0, sizeof hints);
@@ -235,7 +235,7 @@ static int open_listener(uint16_t port) {
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
-    if (bind(fd, (struct sockaddr *)&addr, sizeof addr) || listen(fd, DSM_MAX_NODES)) {
+    if (bind(fd, (struct sockaddr*)&addr, sizeof addr) || listen(fd, DSM_MAX_NODES)) {
         dsm_log(LOG_ERROR, "no se pudo escuchar en el puerto %u: %s (¿ya corre este nodo?)",
                 port, strerror(errno));
         close(fd);
@@ -244,10 +244,10 @@ static int open_listener(uint16_t port) {
     return fd;
 }
 
-/* ----- colas de trabajo (productor-consumidor) ----- */
+// ----- colas de trabajo (productor-consumidor) -----
 
 // Crea una cola con cap solicitudes y ready_cap páginas listas
-static int queue_init(work_queue_t *q, uint32_t cap, uint32_t ready_cap) {
+static int queue_init(work_queue_t* q, uint32_t cap, uint32_t ready_cap) {
     memset(q, 0, sizeof *q);
     q->ring = calloc(cap, sizeof *q->ring);
     q->ready_pages = calloc(ready_cap, sizeof *q->ready_pages);
@@ -260,7 +260,7 @@ static int queue_init(work_queue_t *q, uint32_t cap, uint32_t ready_cap) {
     return 0;
 }
 
-static void queue_destroy(work_queue_t *q) {
+static void queue_destroy(work_queue_t* q) {
     if (q->cap) {
         pthread_mutex_destroy(&q->lock);
         sem_destroy(&q->free_slots);
@@ -273,7 +273,7 @@ static void queue_destroy(work_queue_t *q) {
 
 // Mete una solicitud en la cola. Si está llena no espera: descarta la solicitud, porque el
 // listener no se puede bloquear (dejaría de leer todos los sockets).
-static void queue_push(work_queue_t *q, const work_item_t *item) {
+static void queue_push(work_queue_t* q, const work_item_t* item) {
     if (sem_trywait(&q->free_slots)) {
         dsm_log(LOG_ERROR, "cola de trabajo llena: se descarta un mensaje del nodo %u", item->from_node);
         return;
@@ -287,7 +287,7 @@ static void queue_push(work_queue_t *q, const work_item_t *item) {
 
 // Espera trabajo. Devuelve 1 si es una página lista (en *page), 0 si es una solicitud
 // (en *item) y -1 si hay que terminar.
-static int queue_pop(work_queue_t *q, work_item_t *item, uint32_t *page) {
+static int queue_pop(work_queue_t* q, work_item_t* item, uint32_t* page) {
     while (sem_wait(&q->items) && errno == EINTR) { }
     if (stopping) return -1;
 
@@ -341,8 +341,8 @@ void net_push_release(uint16_t node) {
 
 // Hilo worker: saca trabajo de su cola y lo pasa al módulo según el tipo de mensaje.
 // Los tipos están numerados por grupo, por eso alcanza con comparar con el primero de cada uno.
-static void *worker(void *arg) {
-    work_queue_t *q = arg;
+static void* worker(void* arg) {
+    work_queue_t* q = arg;
     work_item_t item;
     uint32_t page = 0;
     for (;;) {
@@ -357,7 +357,7 @@ static void *worker(void *arg) {
     return NULL;
 }
 
-/* ----- solicitudes pendientes: enlazan cada respuesta con quien la espera ----- */
+// ----- solicitudes pendientes: enlazan cada respuesta con quien la espera -----
 
 // Hora actual + ms, en el reloj monotónico (no cambia si alguien ajusta la hora del sistema)
 static struct timespec time_after_ms(uint32_t ms) {
@@ -374,8 +374,8 @@ static struct timespec time_after_ms(uint32_t ms) {
 
 // Entrega una respuesta a quien la espera. La carga viene del socket fd, o de payload
 // si fd es -1 (respuesta local). Devuelve -1 solo si falló la lectura del socket.
-static int deliver_reply(const msg_header_t *h, int fd, const void *payload) {
-    pending_req_t *p = NULL;
+static int deliver_reply(const msg_header_t* h, int fd, const void* payload) {
+    pending_req_t* p = NULL;
     pthread_mutex_lock(&pending_lock);
     for (uint16_t i = 0; i < cfg.max_pending && !p; i++)
         if (pending[i].in_use && pending[i].state == REQ_SENT &&
@@ -408,8 +408,8 @@ static int deliver_reply(const msg_header_t *h, int fd, const void *payload) {
 // Envía una solicitud a dst y bloquea hasta la respuesta o hasta agotar las esperas.
 // La carga de la respuesta queda en buf; en h quedan req_id, payload_len y aux de la respuesta.
 // Devuelve el status de la respuesta, ERR_TIMEOUT, ERR_NODE_DOWN o ERR_BUSY.
-int net_request(uint16_t dst, msg_header_t *h, const void *payload, void *buf, uint32_t buf_len) {
-    pending_req_t *p = NULL;
+int net_request(uint16_t dst, msg_header_t* h, const void* payload, void* buf, uint32_t buf_len) {
+    pending_req_t* p = NULL;
     pthread_mutex_lock(&pending_lock);
     for (uint16_t i = 0; i < cfg.max_pending && !p; i++)
         if (!pending[i].in_use) p = &pending[i];
@@ -475,7 +475,7 @@ int net_request(uint16_t dst, msg_header_t *h, const void *payload, void *buf, u
 void net_fail_pending(uint16_t peer) {
     pthread_mutex_lock(&pending_lock);
     for (uint16_t i = 0; i < cfg.max_pending; i++) {
-        pending_req_t *p = &pending[i];
+        pending_req_t* p = &pending[i];
         if (!p->in_use || p->peer != peer || p->state != REQ_SENT) continue;
         p->status = ERR_NODE_DOWN;
         p->state = REQ_ANSWERED;
@@ -484,10 +484,10 @@ void net_fail_pending(uint16_t peer) {
     pthread_mutex_unlock(&pending_lock);
 }
 
-/* ----- reparto de los mensajes recibidos ----- */
+// ----- reparto de los mensajes recibidos -----
 
 // Cola que atiende cada tipo de solicitud; NULL si el tipo solo existe como respuesta
-static work_queue_t *queue_for(uint8_t type) {
+static work_queue_t* queue_for(uint8_t type) {
     switch (type) {
         case MSG_JOIN: case MSG_LEAVE: case MSG_PAGE_REQUEST: return &q_request;
         case MSG_ALLOC_MAP: case MSG_ALLOC_RESERVE: case MSG_ALLOC_RELEASE: case MSG_NAME_LOOKUP:
@@ -499,12 +499,12 @@ static work_queue_t *queue_for(uint8_t type) {
 }
 
 // Entrega un mensaje de este nodo a sí mismo, sin socket: lo mismo que haría el listener
-void net_deliver(const msg_header_t *h, const void *payload) {
+void net_deliver(const msg_header_t* h, const void* payload) {
     if (h->flags & FLAG_IS_REPLY) {
         deliver_reply(h, -1, payload);
         return;
     }
-    work_queue_t *q = queue_for(h->type);
+    work_queue_t* q = queue_for(h->type);
     if (!q || h->payload_len > DSM_WORK_PAYLOAD) return;
     work_item_t item;
     memset(&item, 0, sizeof item);
@@ -514,7 +514,7 @@ void net_deliver(const msg_header_t *h, const void *payload) {
     queue_push(q, &item);
 }
 
-/* ----- hilo listener: lee todas las conexiones entrantes; nunca envía ----- */
+// ----- hilo listener: lee todas las conexiones entrantes; nunca envía -----
 
 // Acepta una conexión entrante y la agrega a las que vigila poll
 static void accept_conn(int listen_fd) {
@@ -569,7 +569,7 @@ static int read_message(int i) {
         return 0;
     }
 
-    work_queue_t *q = queue_for(h.type);
+    work_queue_t* q = queue_for(h.type);
     work_item_t item;
     memset(&item, 0, sizeof item);
     item.header = h;
@@ -584,7 +584,7 @@ static int read_message(int i) {
 }
 
 // Hilo listener: un solo hilo vigila todos los sockets con poll y lee lo que llegue.
-static void *listener(void *arg) {
+static void* listener(void* arg) {
     (void)arg;
     while (!stopping) {
         if (poll(conns, (nfds_t)n_conns, 100) <= 0) continue;   // 100 ms: revisa stopping
@@ -607,7 +607,7 @@ static void *listener(void *arg) {
     return NULL;
 }
 
-/* ----- inicio y liberación ----- */
+// ----- inicio y liberación -----
 
 // Detiene los hilos y cierra todo. Los sem_post despiertan a los workers dormidos para que
 // vean stopping y terminen.
@@ -632,7 +632,7 @@ void net_shutdown(void) {
 }
 
 // Abre los puertos de datos y heartbeat del nodo, crea las colas y arranca los hilos
-int net_init(const dsm_config_t *c, uint16_t self_id) {
+int net_init(const dsm_config_t* c, uint16_t self_id) {
     cfg = *c;
     self = self_id;
     stopping = 0;

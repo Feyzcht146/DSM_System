@@ -2,7 +2,8 @@
 // node_id (o "auto") arranca ese nodo, se une al clúster y atiende una consola de texto.
 // Es un nodo sin aplicación: aporta su memoria al clúster y sirve para inspeccionarlo.
 // Las órdenes locales (nodes, pages, allocs) leen los módulos internos directamente; las
-// globales (procs, stats, allocs global, pages global) usan la API pública, como una app.
+// globales (procs, stats, allocs global, pages global, summary, html) usan la API pública,
+// como una app; summary y html están en report.c.
 #include <ctype.h>
 #include <signal.h>
 #include <stdio.h>
@@ -16,10 +17,11 @@
 #include "dsm.h"
 #include "node.h"
 #include "pager.h"
+#include "report.h"
 
 // Imprime la configuración cargada (modo sin node_id)
-static void print_config(const dsm_config_t *c) {
-    const char *levels[] = { "error", "warn", "info", "debug" };
+static void print_config(const dsm_config_t* c) {
+    const char* levels[] = { "error", "warn", "info", "debug" };
 
     printf("page_size             = %u\n", c->page_size);
     printf("default_node_memory   = %lu\n", c->default_node_memory);
@@ -41,7 +43,7 @@ static void print_config(const dsm_config_t *c) {
     uint64_t total = 0;
     printf("\nnodos (%u):\n", c->node_count);
     for (int i = 0; i < c->node_count; i++) {
-        const node_config_t *n = &c->nodes[i];
+        const node_config_t* n = &c->nodes[i];
         printf("  %u  %-15s data=%u hb=%u mem=%lu\n",
                n->node_id, n->host, n->data_port, n->hb_port, n->memory_bytes);
         total += n->memory_bytes;
@@ -50,7 +52,7 @@ static void print_config(const dsm_config_t *c) {
            total, c->base_address, c->base_address + total);
 }
 
-/* ----- consola del nodo ----- */
+// ----- consola del nodo -----
 
 // La pone el manejador de SIGINT / SIGTERM. sig_atomic_t + volatile: el único tipo que se
 // puede escribir con seguridad desde un manejador y leer desde el código normal.
@@ -63,8 +65,8 @@ static void on_signal(int sig) {
 }
 
 // Orden nodes: tabla de nodos y memoria disponible
-static void cmd_nodes(const dsm_config_t *c) {
-    static const char *status[] = { "desconocido", "en linea", "fuera de linea" };
+static void cmd_nodes(const dsm_config_t* c) {
+    static const char* status[] = { "desconocido", "en linea", "fuera de linea" };
     uint64_t free_pages = 0;
     for (uint16_t id = 0; id < c->node_count; id++) {
         node_info_t n;
@@ -89,7 +91,7 @@ static void cmd_nodes(const dsm_config_t *c) {
 // Lista las páginas que este nodo ha usado y, de las suyas, las que tienen copias
 static void cmd_pages(void) {
     static const char local_names[] = { 'I', 'S', 'M' };
-    static const char *dir_names[] = { "UNCACHED", "SHARED", "MODIFIED" };
+    static const char* dir_names[] = { "UNCACHED", "SHARED", "MODIFIED" };
     uint32_t listed = 0;
     for (uint32_t page = 0; page < pager_page_count(); page++) {
         local_page_t lp;
@@ -121,7 +123,7 @@ static void cmd_pages(void) {
 // Dirección de la página para leerla o escribirla, o NULL (con el error ya impreso).
 // Revisa antes que el home esté en línea: un fallo sobre una página sin home no se puede
 // resolver y el manejador abortaría el proceso.
-static char *usable_page(uint32_t page) {
+static char* usable_page(uint32_t page) {
     if (page >= pager_page_count()) {
         printf("error la pagina %u no existe (hay %u)\n", page, pager_page_count());
         return NULL;
@@ -136,7 +138,7 @@ static char *usable_page(uint32_t page) {
 // Orden read: lee la página como texto. Es un acceso normal a memoria: si la página no está
 // en este nodo, el fallo de página la trae sola.
 static void cmd_read(uint32_t page) {
-    const char *p = usable_page(page);
+    const char* p = usable_page(page);
     if (!p) return;
     char text[65];
     size_t n = 0;
@@ -149,8 +151,8 @@ static void cmd_read(uint32_t page) {
 }
 
 // Orden write: escribe un texto en la página (el fallo de escritura pide la página en M)
-static void cmd_write(uint32_t page, const char *text, size_t page_size) {
-    char *p = usable_page(page);
+static void cmd_write(uint32_t page, const char* text, size_t page_size) {
+    char* p = usable_page(page);
     if (!p) return;
     size_t len = strlen(text);
     if (len >= page_size) len = page_size - 1;
@@ -162,7 +164,7 @@ static void cmd_write(uint32_t page, const char *text, size_t page_size) {
 // Suma 1 varias veces a un contador de 32 bits dentro de la página: sirve para
 // comprobar que no se pierden escrituras cuando varios nodos usan la misma página
 static void cmd_counter(uint32_t page, uint32_t slot, uint32_t times, size_t page_size) {
-    char *p = usable_page(page);
+    char* p = usable_page(page);
     if (!p) return;
     if (slot >= page_size / sizeof(uint32_t)) {
         printf("error el contador %u no cabe en la pagina\n", slot);
@@ -170,15 +172,15 @@ static void cmd_counter(uint32_t page, uint32_t slot, uint32_t times, size_t pag
     }
     // volatile: obliga a leer y escribir la memoria en cada vuelta. Sin él, el compilador
     // podría sumar todo en un registro y escribir una sola vez, y la prueba no probaría nada.
-    volatile uint32_t *counter = (volatile uint32_t *)(void *)p + slot;
+    volatile uint32_t* counter = (volatile uint32_t*)(void*)p + slot;
     for (uint32_t i = 0; i < times; i++) (*counter)++;
     printf("ok pagina %u contador %u = %u\n", page, slot, *counter);
 }
 
-/* ----- asignaciones ----- */
+// ----- asignaciones -----
 
 // Imprime una asignación en una línea
-static void print_alloc(const char *prefix, const alloc_record_t *r) {
+static void print_alloc(const char* prefix, const alloc_record_t* r) {
     printf("%s %08x paginas %u-%u (%u) direccion %p pid=%d nodo=%u%s%s%s%s\n", prefix, r->alloc_id,
            r->first_page, r->first_page + r->n_pages - 1, r->n_pages, pager_app_addr(r->first_page),
            r->pid, r->node, r->tag[0] ? (r->flags & ALLOC_NAMED ? " nombre=" : " etiqueta=") : "", r->tag,
@@ -186,31 +188,31 @@ static void print_alloc(const char *prefix, const alloc_record_t *r) {
 }
 
 // Primera página de una dirección devuelta por la API
-static uint32_t page_of(const dsm_config_t *c, const void *ptr) {
+static uint32_t page_of(const dsm_config_t* c, const void* ptr) {
     return (uint32_t)(((uintptr_t)ptr - (uintptr_t)c->base_address) / c->page_size);
 }
 
 // Orden alloc: asigna con nombre si se dio uno, si no con la etiqueta "consola"
-static void cmd_alloc(const dsm_config_t *c, unsigned long bytes, const char *name) {
-    char *ptr = name[0] ? dsm_alloc_named(name, bytes) : dsm_alloc(bytes, "consola");
+static void cmd_alloc(const dsm_config_t* c, unsigned long bytes, const char* name) {
+    char* ptr = name[0] ? dsm_alloc_named(name, bytes) : dsm_alloc(bytes, "consola");
     if (!ptr) {
         printf("error no se pudo asignar: %s\n", dsm_strerror(dsm_last_error()));
         return;
     }
     uint32_t first = page_of(c, ptr), pages = (uint32_t)((bytes + c->page_size - 1) / c->page_size);
-    printf("ok asignacion paginas %u-%u (%u) direccion %p\n", first, first + pages - 1, pages, (void *)ptr);
+    printf("ok asignacion paginas %u-%u (%u) direccion %p\n", first, first + pages - 1, pages, (void*)ptr);
 }
 
 // Orden attach: adjunta una asignación con nombre
-static void cmd_attach(const dsm_config_t *c, const char *name) {
+static void cmd_attach(const dsm_config_t* c, const char* name) {
     size_t size = 0;
-    char *ptr = dsm_attach(name, &size);
+    char* ptr = dsm_attach(name, &size);
     if (!ptr) {
         printf("error no se pudo adjuntar '%s': %s\n", name, dsm_strerror(dsm_last_error()));
         return;
     }
     uint32_t first = page_of(c, ptr), pages = (uint32_t)(size / c->page_size);
-    printf("ok asignacion '%s' paginas %u-%u (%u) direccion %p\n", name, first, first + pages - 1, pages, (void *)ptr);
+    printf("ok asignacion '%s' paginas %u-%u (%u) direccion %p\n", name, first, first + pages - 1, pages, (void*)ptr);
 }
 
 // Orden free: libera la asignación que empieza en la página
@@ -218,6 +220,13 @@ static void cmd_free(uint32_t page) {
     int rc = page < pager_page_count() ? dsm_free(pager_app_addr(page)) : DSM_ERR_ARG;
     if (rc == DSM_OK) printf("ok asignacion de la pagina %u liberada\n", page);
     else printf("error no hay una asignacion de este proceso que empiece en la pagina %u\n", page);
+}
+
+// Orden detach: suelta una asignación adjuntada sin liberarla
+static void cmd_detach(uint32_t page) {
+    int rc = page < pager_page_count() ? dsm_detach(pager_app_addr(page)) : DSM_ERR_ARG;
+    if (rc == DSM_OK) printf("ok asignacion de la pagina %u soltada (sigue existiendo)\n", page);
+    else printf("error este proceso no adjunto una asignacion que empiece en la pagina %u\n", page);
 }
 
 // Asignaciones de este proceso y asignaciones con páginas en este nodo
@@ -232,10 +241,10 @@ static void cmd_allocs(void) {
            own, home, coherence_free_pages());
 }
 
-/* ----- consultas globales: con la API pública, como las haría cualquier aplicación ----- */
+// ----- consultas globales: con la API pública, como las haría cualquier aplicación -----
 
 // Imprime las métricas de un proceso en cuatro líneas
-static void print_stats(const dsm_stats_t *s) {
+static void print_stats(const dsm_stats_t* s) {
     uint64_t faults = s->read_faults + s->write_faults;
     printf("nodo %d pid=%d programa=%s %s tiempo=%.1fs hilos=%u paginas: %u usadas, %u libres de %u\n",
            s->node, s->pid, s->program, s->state == DSM_PROC_RUNNING ? "en ejecucion" : "terminado",
@@ -282,12 +291,12 @@ static void cmd_allocs_global(void) {
 // Tabla de páginas de todo el clúster: una línea por página en uso, según su home
 static void cmd_pages_global(void) {
     static const char local_names[] = { 'I', 'S', 'M' };
-    static const char *dir_names[] = { "UNCACHED", "SHARED", "MODIFIED" };
+    static const char* dir_names[] = { "UNCACHED", "SHARED", "MODIFIED" };
     int max = (int)pager_page_count();
-    dsm_page_info_t *list = malloc((size_t)max * sizeof *list);
+    dsm_page_info_t* list = malloc((size_t)max * sizeof *list);
     int n = list ? dsm_get_page_table(DSM_ALL_NODES, list, max) : 0;
     for (int i = 0; i < n && i < max; i++) {
-        const dsm_page_info_t *p = &list[i];
+        const dsm_page_info_t* p = &list[i];
         printf("pagina %u home=%d local=%c dir=%s copias={", p->page, p->home,
                local_names[p->local_state], dir_names[p->dir_state]);
         for (int node = 0, first = 1; node < DSM_MAX_NODES; node++)
@@ -302,6 +311,16 @@ static void cmd_pages_global(void) {
     printf("ok %d paginas en uso en el cluster\n", n);
 }
 
+// Orden html: escribe la página; sin archivo, dsm_nodo<id>.html (así varios nodos en la
+// misma computadora no se pisan)
+static void cmd_html(const char* file) {
+    char path[300];
+    if (file[0]) snprintf(path, sizeof path, "%s", file);
+    else snprintf(path, sizeof path, "dsm_nodo%u.html", node_self());
+    if (report_html(path) == 0) printf("ok informe escrito en %s (abrir en el navegador)\n", path);
+    else printf("error no se pudo escribir %s\n", path);
+}
+
 // Orden help: lista de órdenes
 static void cmd_help(void) {
     printf("nodes                      tabla de nodos y memoria disponible\n"
@@ -312,19 +331,23 @@ static void cmd_help(void) {
            "get <pagina> <n>           muestra el contador n de la pagina\n"
            "alloc <bytes> [nombre]     asigna memoria DSM (con nombre: otros pueden adjuntarla)\n"
            "attach <nombre>            adjunta una asignacion con nombre creada en otro proceso\n"
-           "free <pagina>              libera la asignacion que empieza en esa pagina\n"
+           "free <pagina>              libera la asignacion que empieza en esa pagina (para todos)\n"
+           "detach <pagina>            suelta una asignacion adjuntada sin liberarla\n"
            "allocs                     asignaciones de este proceso y de este nodo\n"
            "allocs global              asignaciones de todo el cluster: proceso, nodo y paginas\n"
            "pages global               paginas en uso en todo el cluster, con su asignacion y orden\n"
            "stats [nodo]               metricas de este nodo o de otro\n"
            "procs                      procesos del cluster (en ejecucion y terminados) y sus metricas\n"
+           "summary                    resumen global: uso de memoria por nodo, paginas de cada proceso\n"
+           "                           en cada nodo y metricas sumadas\n"
+           "html [archivo]             todo lo anterior en una pagina HTML (por defecto dsm_nodo<id>.html)\n"
            "quit                       sale del cluster (tambien Ctrl+D o Ctrl+C)\n"
            "ok\n");
 }
 
 // Lee órdenes de la entrada estándar hasta quit, Ctrl+D o Ctrl+C. Cada respuesta termina en
 // una línea "ok ..." o "error ...", así las pruebas automáticas saben cuándo terminó.
-static void console(const dsm_config_t *c) {
+static void console(const dsm_config_t* c) {
     char line[256];
     int tty = isatty(STDIN_FILENO);   // muestra el prompt solo si hay una persona escribiendo
     while (!stop_requested) {
@@ -338,6 +361,7 @@ static void console(const dsm_config_t *c) {
         uint32_t page = 0, slot = 0, times = 0;
         unsigned long bytes = 0;
         char name[DSM_TAG_MAX] = "";
+        char file[256] = "";
         int used = 0;
         if (line[0] == '\0') continue;
         if (strcmp(line, "quit") == 0) break;
@@ -348,11 +372,17 @@ static void console(const dsm_config_t *c) {
         else if (strcmp(line, "allocs global") == 0) cmd_allocs_global();
         else if (strcmp(line, "pages global") == 0) cmd_pages_global();
         else if (strcmp(line, "procs") == 0) cmd_stats(DSM_ALL_NODES);
+        else if (strcmp(line, "summary") == 0) {
+            if (report_summary()) printf("error no se pudo consultar el cluster\n");
+        }
+        else if (strcmp(line, "html") == 0) cmd_html("");
+        else if (sscanf(line, "html %255s", file) == 1) cmd_html(file);
         else if (strcmp(line, "stats") == 0) cmd_stats(node_self());
         else if (sscanf(line, "stats %u", &page) == 1) cmd_stats((int)page);
         else if (sscanf(line, "alloc %lu %31s", &bytes, name) >= 1) cmd_alloc(c, bytes, name);
         else if (sscanf(line, "attach %31s", name) == 1) cmd_attach(c, name);
         else if (sscanf(line, "free %u", &page) == 1) cmd_free(page);
+        else if (sscanf(line, "detach %u", &page) == 1) cmd_detach(page);
         else if (sscanf(line, "read %u", &page) == 1) cmd_read(page);
         else if (sscanf(line, "write %u %n", &page, &used) == 1 && used > 0) cmd_write(page, line + used, c->page_size);
         else if (sscanf(line, "incr %u %u %u", &page, &slot, &times) == 3) cmd_counter(page, slot, times, c->page_size);
@@ -362,7 +392,7 @@ static void console(const dsm_config_t *c) {
 }
 
 // Arranca el nodo con la API del DSM y atiende la consola hasta quit, Ctrl+D o Ctrl+C
-static int run_node(const char *path, const dsm_config_t *c, int id) {
+static int run_node(const char* path, const dsm_config_t* c, int id) {
     setvbuf(stdout, NULL, _IOLBF, 0);   // vacía stdout en cada línea, también hacia un pipe
 
     // Ctrl+C y kill piden una salida ordenada. Se instala antes de iniciar para que
@@ -385,8 +415,8 @@ static int run_node(const char *path, const dsm_config_t *c, int id) {
 }
 
 // Uso: dsm_system [dsm.conf] [node_id | auto]
-int main(int argc, char **argv) {
-    const char *path = argc > 1 ? argv[1] : "../dsm.conf";
+int main(int argc, char** argv) {
+    const char* path = argc > 1 ? argv[1] : "../dsm.conf";
     dsm_config_t config;
 
     if (dsm_config_load(path, &config) != 0)
@@ -395,7 +425,7 @@ int main(int argc, char **argv) {
     if (argc > 2) {
         // "auto": el primer nodo de dsm.conf que corresponde a este equipo y está libre
         if (strcmp(argv[2], "auto") == 0) return run_node(path, &config, DSM_NODE_AUTO);
-        char *end;
+        char* end;
         unsigned long id = strtoul(argv[2], &end, 10);
         if (*argv[2] == '\0' || *end != '\0' || id >= config.node_count) {
             fprintf(stderr, "%s: node_id '%s' no existe (hay %u nodos)\n", path, argv[2], config.node_count);

@@ -82,6 +82,8 @@ enum {
     ERR_NOT_FOUND          // el nodo no conoce una asignación con ese nombre
 };
 
+
+
 // ----- configuración -----
 
 typedef struct {
@@ -107,6 +109,8 @@ typedef struct {
     uint8_t  log_level;
     node_config_t nodes[DSM_MAX_NODES];
 } dsm_config_t;
+
+
 
 // ----- paginador -----
 
@@ -170,16 +174,7 @@ typedef struct {                    // aviso del manejador al servicio de fallos
     uint64_t addr;                  // si_addr, para diagnóstico
 } fault_record_t;
 
-// ----- estadísticas -----
 
-typedef struct {                    // contadores del nodo; atómicos, sin lock
-    _Atomic uint64_t read_faults, write_faults;       // fallos de página atendidos
-    _Atomic uint64_t pages_sent, pages_received;      // páginas enviadas a / recibidas de otros nodos
-    _Atomic uint64_t inval_sent, inval_received;      // mensajes INVALIDATE
-    _Atomic uint64_t msgs_sent, msgs_received;
-    _Atomic uint64_t bytes_sent, bytes_received;
-    _Atomic uint64_t fault_ns_total, fault_ns_max;    // latencia de resolución de fallos
-} dsm_counters_t;
 
 // ----- red -----
 
@@ -212,7 +207,7 @@ typedef struct {                    // un nodo del clúster
 
 typedef struct {                    // solicitud enviada que espera respuesta
     sem_t    done;                  // el listener hace sem_post al llegar la respuesta
-    void    *buf;                   // destino de la carga recibida
+    void*    buf;                   // destino de la carga recibida
     uint32_t req_id;
     uint32_t buf_len;
     uint32_t recv_len;
@@ -235,10 +230,24 @@ typedef struct {                    // cola acotada productor-consumidor
     pthread_mutex_t lock;
     sem_t free_slots;               // huecos libres
     sem_t items;                    // elementos disponibles (solicitudes + páginas listas)
-    work_item_t *ring;
-    uint32_t *ready_pages;          // páginas cuyo busy pasó a la siguiente solicitud de su cola
+    work_item_t* ring;
+    uint32_t* ready_pages;          // páginas cuyo busy pasó a la siguiente solicitud de su cola
     uint32_t cap, head, len;
     uint32_t ready_cap, ready_head, ready_len;
 } work_queue_t;
+
+
+
+// ----- estadísticas -----
+
+// contadores del nodo; atómicos, sin lock para evitar overhead con tanta escritura
+typedef struct {
+    _Atomic uint64_t read_faults, write_faults;       // fallos de página atendidos
+    _Atomic uint64_t pages_sent, pages_received;      // páginas enviadas a / recibidas de otros nodos
+    _Atomic uint64_t inval_sent, inval_received;      // mensajes INVALIDATE
+    _Atomic uint64_t msgs_sent, msgs_received;
+    _Atomic uint64_t bytes_sent, bytes_received;
+    _Atomic uint64_t fault_ns_total, fault_ns_max;    // latencia de resolución de fallos
+} dsm_counters_t;
 
 #endif
